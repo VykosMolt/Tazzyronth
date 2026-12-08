@@ -1,0 +1,29 @@
+# Example SmartSpawner-style container menu adapter for Tazzyronth.
+#
+# Append this section to your config.toml and run:
+#   tazzyronth inspect <farm-id>
+#   tazzyronth approve <farm-id>
+#
+# Tazzyronth identifies menus by their observed contents/title rather than
+# blind slot indices, and confirms success via menu/balance evidence.
+
+[adapter.smart_spawner_v1]
+strip_leading_count = true
+
+[[adapter.smart_spawner_v1.action.sell_all]]
+title_contains = "Spawner"
+item_contains = "Sell"
+repeat = 4
+
+[[adapter.smart_spawner_v1.action.sell_all]]
+title_contains = "Confirm"
+item_contains = "Confirm"
+confirm = true
+
+[[farm]]
+id = "spawner-01"
+worker = "worker-01"
+adapter = "smart_spawner_v1"
+action = "sell_all"
+block = [0, -60, 0]
+interval_hours = 15

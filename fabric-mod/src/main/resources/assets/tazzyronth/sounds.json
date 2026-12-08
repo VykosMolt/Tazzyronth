@@ -1,0 +1,7 @@
+{
+  "gui.main_menu_click": {
+    "sounds": [
+      "tazzyronth:gui/main_menu_click"
+    ]
+  }
+}

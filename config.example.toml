@@ -1,0 +1,82 @@
+# Tazzyronth daemon configuration example
+#
+# Copy to `config.toml` (mode 0600) in your data directory, e.g.:
+#   ~/.local/share/tazzyronth/config.toml
+#
+# Tazzyronth works out of the box with direct connections, generic SOCKS5/HTTP
+# proxies, or per-route VPN gateways (no specific Linux distro or VPN required).
+
+# Target Minecraft 26.3 server address (host or host:port).
+# Leave empty when running solely as an on-demand Fabric mod sidecar.
+server = "play.example.net"
+
+# Storage paths (relative to this config file's directory).
+db = "tazzyronth.db"
+socket = "tazzyronth.sock"
+gateway_socket = "tazzyronth-gateway.sock"
+auth_cache = "auth.cred"
+
+# Credential vault mode:
+#   "auto"          — uses systemd-creds when available on Linux, otherwise portable AES-256-GCM (0600 keyfile)
+#   "aes-gcm"       — always use portable AES-256-GCM (works on every Linux distro, macOS, and Windows)
+#   "systemd-creds" — require systemd-creds --user
+vault_mode = "auto"
+
+# Optional network preflight command (disabled by default).
+# If set, must exit 0 before workers connect.
+# preflight = ["scripts/check-network.sh"]
+
+# Optional Linux CPU affinity pinning (e.g. "0-3", or "off" to disable).
+cpu_affinity = "off"
+
+# Enforce unique egress /24 (IPv4) or /48 (IPv6) prefixes per account.
+# Set to false if running direct connections from one home IP.
+unique_egress = false
+require_ipv6 = false
+
+# Local loopback web dashboard (bound strictly to 127.0.0.1 with bearer token).
+[dashboard]
+listen = "127.0.0.1:18421"
+
+# Guard & protocol hygiene settings.
+[guard]
+chat_signing = false
+
+# Proximity watcher defaults.
+[watch]
+warn_distance = 64.0
+critical_distance = 24.0
+ignore_players = []
+
+# Optional Discord webhook notifications (or set TAZZY_WEBHOOK env var).
+[notify]
+discord_webhook = ""
+
+# ---------------------------------------------------------------------------
+# Routes — define one or more egress routes (direct, socks5://, or http://)
+# ---------------------------------------------------------------------------
+
+[[route]]
+id = "direct"
+# No proxy URL = direct connection.
+
+# Example SOCKS5 proxy route with optional exit-IP verification:
+# [[route]]
+# id = "proxy-01"
+# proxy = "socks5://user:pass@203.0.113.10:1080"
+# expect = "203.0.113.10"
+
+# Example HTTP CONNECT proxy route:
+# [[route]]
+# id = "proxy-02"
+# proxy = "http://user:pass@203.0.113.11:8080"
+
+# ---------------------------------------------------------------------------
+# Static 24/7 Workers (optional — dynamic fleets can also be launched via UI/IPC)
+# ---------------------------------------------------------------------------
+
+# [[worker]]
+# id = "worker-01"
+# account = "microsoft:you@example.com"   # or "prism:<profile-id>", "modrinth:<profile-id>", "offline:BotName"
+# route = "direct"
+# sneak = false

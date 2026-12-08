@@ -1,0 +1,100 @@
+# Config for tests/e2e.py; copied into tests/run/config.toml.
+server = "127.0.0.1:25599"
+route_interval_secs = 2
+# stands in for contrib/mullvad/mullvad-preflight.sh
+preflight_cmd = ["sh", "-c", "test -e preflight.ok || { echo 'the test preflight is off'; exit 1; }"]
+
+[dashboard]
+listen = "127.0.0.1:25595"
+
+[notify]
+discord_webhook = "http://127.0.0.1:25597/hook"
+mention = "<@operator>"
+# silent stand-in for the alarm sound
+alarm_cmd = ["sh", "-c", "date +%s >> alarm.log"]
+repeat = 3
+repeat_gap_secs = 0.3
+
+[watch]
+dedupe_secs = 6
+stale_secs = 5
+ignore_players = ["friend01", "friend00"]
+
+[collect]
+retry_secs = 4
+max_retries = 1
+
+[reconnect]
+base_secs = 1
+max_secs = 4
+max_fails = 4
+join_secs = 6
+
+[takeover]
+launch_cmd = ["sh", "-c", "echo launched {worker} {profile} {server} {route} >> launch.log"]
+
+[[route]]
+id = "route-a"
+# route-a.once makes the check fail to answer exactly once
+check_cmd = ["sh", "-c", "if [ -e route-a.once ]; then rm route-a.once; exit 1; fi; cat route-a.ok"]
+
+[[route]]
+id = "route-b"
+proxy = "socks5://127.0.0.1:25596"
+check_cmd = ["sh", "-c", "cat route-b.ok"]
+
+[[worker]]
+id = "alt-01"
+account = "offline:ovr00"
+route = "route-a"
+prism_profile = "ovr00"
+
+[[worker]]
+id = "alt-02"
+account = "offline:ovr01"
+route = "route-b"
+
+[[farm]]
+id = "zombies"
+worker = "alt-01"
+world = "overworld"
+block = [3, -60, 4]
+interval_hours = 0.005
+adapter = "smart_spawner_gui_v1"
+action = "sell_all"
+
+[adapter.smart_spawner_gui_v1]
+gauge = { item = { name = "ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ" }, lore = "Sell value:" }
+
+[[adapter.smart_spawner_gui_v1.action.sell_all]]
+title = "ꜱᴘᴀᴡɴᴇʀ"
+click = { item = "chest", name = "ꜱᴛᴏʀᴀɢᴇ" }
+
+[[adapter.smart_spawner_gui_v1.action.sell_all]]
+title = "ꜱᴛᴏʀᴀɢᴇ"
+click = { item = "gold_ingot", name = "ꜱᴇʟʟ" }
+
+[[adapter.smart_spawner_gui_v1.action.sell_all]]
+title = "ᴄᴏɴꜰɪʀᴍ"
+click = { item = "lime_stained_glass_pane", name = "ᴄᴏɴꜰɪʀᴍ" }
+
+# Stand-ins for the allay hunt: the test worker is an operator, so /tp moves it the way /rtp would.
+[[task]]
+id = "hunt"
+commands = ["tp @s ~40 ~ ~", "tp @s ~-40 ~ ~"]
+round_secs = 4
+settle_secs = 1
+until_entities = ["allay"]
+
+[[task]]
+id = "chat"
+commands = ["list"]
+round_secs = 2
+until_chat = ["PLAYERS ONLINE"]
+
+[[task]]
+id = "shuffle"
+commands = ["tp @s ~ ~ ~1", "tp @s ~ ~ ~-1", "tp @s ~1 ~ ~"]
+order = "random"
+round_secs = 1
+max_rounds = 6

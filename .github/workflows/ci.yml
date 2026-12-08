@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-daemon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: |
+          cd daemon
+          rustup show
+      - name: Run Rust tests and clippy
+        env:
+          AWS_LC_SYS_USE_SYSTEM: "0"
+          AWS_LC_SYS_STATIC: "1"
+        run: |
+          cd daemon
+          cargo test
+          cargo clippy --all-targets -- -D warnings
+      - name: Build portable release binary & check ELF portability
+        env:
+          AWS_LC_SYS_USE_SYSTEM: "0"
+          AWS_LC_SYS_STATIC: "1"
+        run: |
+          cd daemon
+          cargo build --release --bin tazzyronth
+          readelf -d target/release/tazzyronth | grep NEEDED
+          ! readelf -d target/release/tazzyronth | grep -q libcrypto-awslc
+
+  fabric-mod:
+    needs: rust-daemon
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Build Fabric mod (skipping Rust rebuild in separate job)
+        run: |
+          cd fabric-mod
+          ./gradlew compileJava jar -PskipDaemon=true

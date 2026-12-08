@@ -1,0 +1,36 @@
+[package]
+name = "tazzyronth"
+version = "0.1.0"
+edition = "2024"
+description = "Headless Minecraft 26.3 fleet orchestrator, encrypted account vault, IP-isolated proxy gateway, and POV daemon"
+license = "MIT"
+
+[dependencies]
+azalea = { git = "https://github.com/azalea-rs/azalea", rev = "ab3f442615a9044c0b0e4666142aac7c6ae1d284", default-features = false, features = ["log", "serde", "online-mode"] }
+azalea-inventory = { git = "https://github.com/azalea-rs/azalea", rev = "ab3f442615a9044c0b0e4666142aac7c6ae1d284" }
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.1"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+tracing = "0.1.44"
+libc = "0.2.191"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "socks"] }
+socks5-impl = "0.10.3"
+uuid = { version = "1.29.3", features = ["v4"] }
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+base64 = "0.23.1"
+url = "2.5"
+regex = "1"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

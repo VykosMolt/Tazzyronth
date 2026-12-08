@@ -1,0 +1,19 @@
+#!/bin/sh
+# Tazzyronth as a desktop app: start the daemon if it is not running, then open its status page.
+# The menu entry (deploy/tazzyronth.desktop) runs this. Stopping is the page's own Shutdown button.
+bin="$(dirname "$(dirname "$(readlink -f "$0")")")/daemon/target/release/tazzyronth"
+fail() {
+    notify-send -a Tazzyronth -i dialog-error Tazzyronth "$1"
+    exit 1
+}
+cd "${TAZZY_HOME:-$HOME/.local/share/tazzyronth}" || fail "No config folder: see deploy/tazzyronth.service for the set-up."
+systemctl --user start tazzyronth.service || fail "The daemon could not be started: journalctl --user -u tazzyronth"
+# The page answers as soon as the daemon listens; its address carries a key only the daemon's folder holds.
+for _ in $(seq 100); do
+    if url=$("$bin" dashboard 2>/dev/null) && curl -fs -o /dev/null "$url"; then
+        exec xdg-open "$url"
+    fi
+    systemctl --user is-active -q tazzyronth.service || fail "The daemon stopped: $(journalctl --user -u tazzyronth -n 1 -o cat)"
+    sleep 0.2
+done
+fail "The status page did not answer. Is [dashboard] listen set in config.toml?"

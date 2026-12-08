@@ -1,0 +1,28 @@
+# Optional systemd user unit for persistent 24/7 operation on Linux.
+# Tazzyronth does NOT require systemd — you can run `tazzyronth run` directly
+# on any Linux distro (or let the Fabric mod manage the sidecar automatically).
+#
+# Install:
+#   mkdir -p ~/.local/share/tazzyronth
+#   cp config.example.toml ~/.local/share/tazzyronth/config.toml
+#   chmod 600 ~/.local/share/tazzyronth/config.toml
+#   cp contrib/systemd/tazzyronth.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now tazzyronth
+
+[Unit]
+Description=Tazzyronth headless Minecraft fleet daemon
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/.local/share/tazzyronth
+ExecStart=%h/.local/bin/tazzyronth run
+# Optional: keep Discord webhook secret out of config.toml
+# Environment=TAZZY_WEBHOOK=https://discord.com/api/webhooks/...
+Restart=on-failure
+RestartSec=10
+Nice=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "tazzyronth",
+  "version": "${version}",
+  "name": "Tazzyronth",
+  "description": "Headless Minecraft 26.3 fleet orchestrator, encrypted account vault, IP-isolated proxy gateway, remote/shared container console, and in-world POV controller.",
+  "authors": [
+    "Tazzyronth Contributors"
+  ],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.tazzyronth.TazzyronthMod"
+    ]
+  },
+  "mixins": [
+    "tazzyronth.mixins.json"
+  ],
+  "accessWidener": "tazzyronth.accesswidener",
+  "jars": [
+    { "file": "META-INF/jars/netty-codec-socks-4.1.118.Final.jar" },
+    { "file": "META-INF/jars/netty-handler-proxy-4.1.118.Final.jar" }
+  ],
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "26.3",
+    "fabric-api": ">=0.165.0+26.3",
+    "java": ">=25"
+  }
+}

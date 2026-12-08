@@ -1,0 +1,13 @@
+# Menu entry for Tazzyronth. Install (after deploy/tazzyronth.service):
+#   cp deploy/tazzyronth.svg ~/.local/share/icons/hicolor/scalable/apps/
+#   cp deploy/tazzyronth.desktop ~/.local/share/applications/ && kbuildsycoca6
+[Desktop Entry]
+Type=Application
+Name=Tazzyronth
+Comment=Minecraft fleet manager: start it and open its status page
+Exec=$HOME/Games/Minecraft/tazzyronth/deploy/tazzyronth-app
+Icon=tazzyronth
+Terminal=false
+StartupNotify=false
+Categories=Game;
+Keywords=minecraft;fleet;spawner;alts;

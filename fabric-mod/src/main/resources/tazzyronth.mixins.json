@@ -1,0 +1,41 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.tazzyronth.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "accessor.TazzyEditBoxAccessor",
+    "accessor.TazzyGuiGraphicsExtractorAccessor",
+    "accessor.TazzyLayerRenderStateAccessor",
+    "accessor.TazzyMinecraftAccessor",
+    "TazzyAuthlibProxyMixin",
+    "TazzyBotEquipmentMixin",
+    "TazzyBotPlayerInfoMixin",
+    "TazzyCameraMixin",
+    "TazzyChatScreenMixin",
+    "TazzyConnectionProxyMixin",
+    "TazzyConnectScreenRouteMixin",
+    "TazzyDownloadedPackSourceIdentityMixin",
+    "TazzyEntityMovementMixin",
+    "TazzyInGameHudMixin",
+    "TazzyMinecraftClientMixin",
+    "TazzyMouseHandlerMixin",
+    "TazzyMultiplayerScreenMixin",
+    "TazzyMultiPovChatMixin",
+    "TazzyPilotChatMixin",
+    "TazzyPilotEditRerouteMixin",
+    "TazzyPilotLocalInputMixin",
+    "TazzyPilotViewMixin",
+    "TazzyRealmsClientConfigMixin",
+    "TazzyRealmsConnectRouteMixin",
+    "TazzyRealmsFileDownloadMixin",
+    "TazzyRealmsFileUploadMixin",
+    "TazzyRealmsPingMixin",
+    "TazzyScreenMixin",
+    "TazzyServerStatusPingerMixin",
+    "TazzySkinDownloaderProxyMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

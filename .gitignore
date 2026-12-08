@@ -1,0 +1,32 @@
+# Rust
+daemon/target/
+**/target/
+
+# Gradle & Fabric mod
+fabric-mod/.gradle/
+fabric-mod/build/
+fabric-mod/run/
+*.jar.bak
+
+# Local runtime state / secrets / databases
+*.db
+*.db-wal
+*.db-shm
+*.sock
+*.key
+*.key.cred
+*.cred
+dashboard.key
+auth.json
+config.toml
+!daemon/.cargo/config.toml
+.runtime/
+backups/
+
+# Python & misc
+__pycache__/
+*.pyc
+.DS_Store
+.idea/
+.vscode/
+*.iml
