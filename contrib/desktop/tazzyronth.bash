@@ -31,4 +31,4 @@ _tz_complete() {
         COMPREPLY=($(compgen -W "$(sed -n 's/^id *= *"\(.*\)"/\1/p' "$TAZZY_CONFIG" 2>/dev/null)" -- "${COMP_WORDS[COMP_CWORD]}"))
     fi
 }
-complete -F _tz_complete tz
+complete -F _tz_complete tz tazzy tazzyronth

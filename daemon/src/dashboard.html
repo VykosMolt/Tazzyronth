@@ -98,8 +98,8 @@
     color: var(--text);
   }
   .nav-icon {
-    width: 30px;
-    height: 30px;
+    width: 32px;
+    height: 32px;
     flex: none;
     display: block;
   }
@@ -916,27 +916,9 @@
 <nav>
   <div class="nav-left">
     <a href="#" class="nav-brand">
-      <svg class="nav-icon" viewBox="0 0 64 64" aria-hidden="true">
-        <defs>
-          <linearGradient id="tz-bg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#17121b"/>
-            <stop offset="100%" stop-color="#090909"/>
-          </linearGradient>
-          <linearGradient id="tz-wing" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="var(--accent-bright)"/>
-            <stop offset="55%" stop-color="var(--accent)"/>
-            <stop offset="100%" stop-color="var(--accent-deep)"/>
-          </linearGradient>
-        </defs>
-        <rect x="2.5" y="2.5" width="59" height="59" rx="15" fill="url(#tz-bg)" stroke="var(--accent)" stroke-opacity=".75" stroke-width="2"/>
-        <path d="M32 9 L45 25 L32 39 L19 25 Z" fill="url(#tz-wing)"/>
-        <path d="M9 21 L23 26 L17 41 L8 31 Z" fill="var(--accent)" fill-opacity=".82"/>
-        <path d="M55 21 L41 26 L47 41 L56 31 Z" fill="var(--accent)" fill-opacity=".82"/>
-        <path d="M32 16.5 L38.5 25 L32 32.5 L25.5 25 Z" fill="#090909"/>
-        <circle cx="32" cy="24.5" r="3.4" fill="var(--accent-bright)"/>
-        <path d="M32 43 L37 49 L32 55 L27 49 Z" fill="var(--accent-bright)"/>
-        <path d="M18 45 L22 49.5 L18 54 L14 49.5 Z" fill="var(--accent)" fill-opacity=".78"/>
-        <path d="M46 45 L50 49.5 L46 54 L42 49.5 Z" fill="var(--accent)" fill-opacity=".78"/>
+      <svg class="nav-icon" viewBox="0 0 64 64" shape-rendering="crispEdges" aria-hidden="true">
+        <path d="M0 0h8v8H0zM56 0h8v8h-8zM0 8h16v8H0zM48 8h16v8H48z" fill="var(--accent-bright)"/>
+        <path d="M8 16h48v16H8zM8 32h8v8H8zM24 32h16v8H24zM48 32h8v8H48zM8 40h48v8H8zM16 48h32v8H16zM24 56h16v8H24z" fill="var(--accent)"/>
       </svg>
       <span class="nav-wordmark">Tazzyronth</span>
     </a>
@@ -1072,7 +1054,9 @@ function el(tag, cls, ...kids) {
 }
 
 const DEFAULT_ACCENT = "#a84a70";
-const SWATCHES = ["#a84a70", "#4a9bbe", "#a84a54", "#8265a8", "#549e6b", "#b38e52", "#7c8594"];
+const SWATCHES = ["#a84a70", "#4a9bbe", "#a84a54", "#8265a8", "#549e6b", "#b38e52", "#7c8594", "#2a9478"];
+// Presets whose highlight and shade are picked by hand rather than mixed from the accent.
+const THEMES = { "#2a9478": { name: "Ender eye", bright: "#9bd45c", deep: "#134d40" } };
 function normalizeHex(raw) {
   const s = String(raw || "").trim().replace(/^#/, "");
   if (/^[0-9a-fA-F]{3}$/.test(s)) return "#" + s.split("").map(c => c + c).join("").toLowerCase();
@@ -1122,8 +1106,9 @@ function applyAccent(hex, persist = true, syncInput = true) {
   const rootStyle = document.documentElement && document.documentElement.style;
   if (rootStyle && typeof rootStyle.setProperty === "function") {
     rootStyle.setProperty("--accent", norm);
-    rootStyle.setProperty("--accent-bright", mixHex(norm, [255, 255, 255], 0.16));
-    rootStyle.setProperty("--accent-deep", mixHex(norm, [0, 0, 0], 0.25));
+    const theme = THEMES[norm];
+    rootStyle.setProperty("--accent-bright", theme ? theme.bright : mixHex(norm, [255, 255, 255], 0.16));
+    rootStyle.setProperty("--accent-deep", theme ? theme.deep : mixHex(norm, [0, 0, 0], 0.25));
     rootStyle.setProperty("--accent-rgb", r + ", " + g + ", " + b);
   }
   if (persist) {
@@ -1153,7 +1138,7 @@ function initThemeControl() {
   SWATCHES.forEach(hex => {
     const b = el("button", "swatch-btn");
     b.type = "button";
-    b.title = hex.toUpperCase();
+    b.title = THEMES[hex] ? THEMES[hex].name : hex.toUpperCase();
     if (b.style) b.style.background = hex;
     b.onclick = (e) => {
       if (e && e.stopPropagation) e.stopPropagation();

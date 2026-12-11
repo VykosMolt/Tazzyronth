@@ -1,6 +1,6 @@
 # Commands
 
-Every command is `tazzyronth [-c config.toml] <command> ...`. Without `-c` the config is `$TAZZY_CONFIG`, or `config.toml` in the current directory. Paths in the config (database, socket, token cache) are relative to the directory you run in, so run everything from the data directory, or use the `tz` shell function from `contrib/desktop/tazzyronth.bash`, which does that for you.
+Every command is `tazzyronth [-c config.toml] <command> ...`, or the same with `tazzy` if you linked that name to the binary (see the README). Without `-c` the config is `$TAZZY_CONFIG`, or `config.toml` in the current directory. Paths in the config (database, socket, token cache) are relative to the directory you run in, so run everything from the data directory, or use the `tz` shell function from `contrib/desktop/tazzyronth.bash`, which does that for you.
 
 There are two kinds of command. A few run on their own (starting the daemon, signing accounts in, the Prism wrapper). Everything else is a message to the running daemon over its control socket, and fails with "no daemon" if none is running. The dashboard sends the same messages, so anything below that the dashboard has a button for behaves the same in both places.
 

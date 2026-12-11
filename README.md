@@ -36,6 +36,8 @@ cd ../fabric-mod
 ./gradlew jar                  # build/libs/tazzyronth-0.1.0-mc26.3.jar, daemon included
 ```
 
+Put the binary on your PATH as `tazzyronth`; `ln -s tazzyronth ~/.local/bin/tazzy` adds `tazzy` as a shorter name for it, which takes every command the same way.
+
 `./gradlew jar -PtazzyronthBin=/path/to/tazzyronth` bundles a daemon you built already, and `-PskipDaemon=true` leaves it out.
 
 Release binaries target baseline x86-64, carry aws-lc statically, and run on glibc 2.34 or newer.

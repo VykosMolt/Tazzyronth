@@ -1,22 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <defs>
-    <linearGradient id="tz-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#17121b"/>
-      <stop offset="100%" stop-color="#090909"/>
-    </linearGradient>
-    <linearGradient id="tz-wing" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#bd6e8e"/>
-      <stop offset="55%" stop-color="#a84a70"/>
-      <stop offset="100%" stop-color="#7e3854"/>
-    </linearGradient>
-  </defs>
-  <rect x="2.5" y="2.5" width="59" height="59" rx="15" fill="url(#tz-bg)" stroke="#a84a70" stroke-opacity="0.78" stroke-width="2"/>
-  <path d="M32 9 L45 25 L32 39 L19 25 Z" fill="url(#tz-wing)"/>
-  <path d="M9 21 L23 26 L17 41 L8 31 Z" fill="#a84a70" fill-opacity="0.82"/>
-  <path d="M55 21 L41 26 L47 41 L56 31 Z" fill="#a84a70" fill-opacity="0.82"/>
-  <path d="M32 16.5 L38.5 25 L32 32.5 L25.5 25 Z" fill="#090909"/>
-  <circle cx="32" cy="24.5" r="3.4" fill="#bd6e8e"/>
-  <path d="M32 43 L37 49 L32 55 L27 49 Z" fill="#bd6e8e"/>
-  <path d="M18 45 L22 49.5 L18 54 L14 49.5 Z" fill="#a84a70" fill-opacity="0.78"/>
-  <path d="M46 45 L50 49.5 L46 54 L42 49.5 Z" fill="#a84a70" fill-opacity="0.78"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#120f14" stroke="#a84a70" stroke-opacity="0.6" stroke-width="2"/>
+  <g transform="translate(12 12) scale(0.625)" shape-rendering="crispEdges">
+    <path d="M0 0h8v8H0zM56 0h8v8h-8zM0 8h16v8H0zM48 8h16v8H48z" fill="#bd6e8e"/>
+    <path d="M8 16h48v16H8zM8 32h8v8H8zM24 32h16v8H24zM48 32h8v8H48zM8 40h48v8H8zM16 48h32v8H16zM24 56h16v8H24z" fill="#a84a70"/>
+  </g>
 </svg>
