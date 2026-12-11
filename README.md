@@ -1,91 +1,81 @@
 # Tazzyronth
 
-**A headless Minecraft 26.3 fleet orchestrator, encrypted account vault, IP-isolated proxy gateway, remote/shared container console, and in-world POV controller** — combining a portable Rust/[Azalea](https://github.com/azalea-rs/azalea) daemon with a companion Fabric mod (Java 25, Minecraft 26.3).
+Tazzyronth keeps a set of Minecraft 26.3 accounts online without a game client. Each account is a headless bot inside one Rust daemon (built on [Azalea](https://github.com/azalea-rs/azalea)), and each one leaves through its own proxy and its own IP address. The daemon watches who comes near, works container menus such as a spawner's sell screen, and pings you on Discord when something needs you. When you want to play one of the accounts yourself, its bot steps aside and the game you start from Prism goes out through the same address the bot used.
 
-> **Origin:** Tazzyronth came to be first as an automated Rust protocol-based AFK & fleet management system, and later evolved by combining it with a ground-up revamp of AUTISM Client's multi-account and fleet control system into a standalone public project.
+There is also a Fabric mod for 26.3: switching accounts inside the game, taking over a bot's view, looking into bots' containers. The daemon doesn't need it.
 
----
+It started as a private AFK tool and became this after it absorbed a rewrite of the AUTISM client's multi-account system.
 
-## Features
+## What it does
 
-- **Headless Rust Fleet Daemon (`daemon/`):**
-  - Built on Azalea (Minecraft Java **26.3**) + Tokio + bundled SQLite (WAL) + static `aws-lc-rs`.
-  - Runs either **auto-managed as a sidecar** by the Fabric mod or **standalone 24/7** via CLI, optional systemd user service, or loopback web dashboard (`127.0.0.1` with bearer token — a full webapp UI redesign is planned next).
-  - **Encrypted Account Vault:** Supports Microsoft OAuth2 + PKCE, Prism Launcher (native Linux, Flatpak, macOS, Windows), Modrinth App (native Linux, Flatpak, macOS, Windows, and custom storage dirs), Session tokens, Cracked/offline, Generated, and TheAltening accounts — via both 1-click UI buttons and headless CLI (`import-prism`, `import-modrinth`). Uses `systemd-creds --user` when available on Linux and transparently falls back to an owner-only (`0600`) AES-256-GCM keyfile on any non-systemd distribution.
-  - **Generic Network & Proxy Routing (No Distro or VPN Lock-In):** Works out of the box with `direct` connections, arbitrary `socks5://[user:pass@]host:port`, and `http://[user:pass@]host:port` proxies — plus optional per-account exit-IP pinning (`expect` / `expect_fallback`), `/24` IPv4 & `/48` IPv6 egress prefix tracking, and remote-DNS (`ATYP=3`) isolation.
-  - **Automation & Telemetry:** Content-verified container menu adapters (`examples/smart-spawner.toml`), scheduled tasks, proximity alerts with hysteresis, economy/balance tracking, Discord webhook notifications, Auto-Login/Register, Auto-Accept & responders, packet policies, quick actions, and a headless step macro engine.
-- **In-Game Fabric Companion Mod (`fabric-mod/`):**
-  - **Custom SDF/MSDF UI with Hex Accent Picker:** Defaults to muted Tazzyronth reddish-purple-pink (`#A84A70`) with quick swatches and direct hex input in both the web dashboard and in-game UI (`/tazzy theme #RRGGBB` or `/tazzy theme reset`).
-  - **Live In-Game Account Switching & Fail-Closed Gateway:** Switch accounts from the Multiplayer screen or in-game without restarting Minecraft; all Netty connections, Authlib calls, skin downloads, resource packs, server pings, and Realms traffic route cleanly through the active account's gateway socket with zero local DNS leaks.
-  - **In-World POV ("Become Bot"):** Seamlessly take first-person camera, look, movement, chat, and interaction control of any loaded swarm bot (`F9` or `/tazzy pov stop` to exit).
-  - **Remote & Shared Container GUI:** Inspect and interact with bot inventories across 18 vanilla container types, plus a human Map Viewer and proximity HUD toast alerts.
-  - **Client Commands:** `/tazzy` (`open`, `theme`, `status`, `stop`, `say`, `pov`) and `/account` (`open`, `list`, `switch`, `restore`), plus the `[` / `]` (`Right Bracket`) hotkey.
+**One address per account.** Every account gets a route: a SOCKS5 or HTTP proxy, or this machine's own connection. Before anything connects, the route's exit address is checked against the one it is pinned to (set in the config, or recorded the first time the route is seen). With `unique_egress` on (the default), an address and its whole /24 or /48 belong to the first account that used it, and no other account will ever connect from them. When a check fails, the accounts on that route go offline rather than out some other way.
 
----
+**Playing an account yourself.** `takeover` reserves the account for you. With Prism's wrapper command set to `tazzyronth play --`, the game you launch runs in a network namespace whose only way out is that account's route. From the dashboard you can unpin an account to play it from your own connection instead. If its pinned game is running when you do that, that game is closed first, so the session never shows your real address. `release` hands the account back to its bot, pinned again.
 
-## Requirements & Portability
+**Finding relays that work.** Servers block some proxy ranges. Paste or import a list of proxies into the dashboard (SOCKS5 URLs, `host:port`, or Mullvad relay names), pick an idle account, and the probe ranks them by latency to the server. It drops any whose exit collides with an address that's already taken, then has the account join for real through each one, inside a separate throwaway daemon. A relay that passes can be given to the account with one click, which pins its exit and saves it to the config. "Change IP…" on an account does the same for any relay, proxy or route you pick.
 
-- **Minecraft:** Java Edition `26.3` with **Fabric Loader `>=0.19.5`**, **Fabric API `>=0.165.0+26.3`**, and **Java 25**.
-- **Linux Distro Support:** Works on **any modern Linux `x86_64` distribution** (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch, NixOS, SteamOS, Mint, non-systemd distros). Release binaries statically link `aws-lc-sys` and SQLite, compile for baseline `x86-64`, and cap glibc symbol versions at `GLIBC <= 2.34`.
-- **Network Agnostic:** No specific VPN provider is required (`direct`, generic `socks5://`, and `http://` proxies are first-class). Optional Mullvad helper scripts live separately under [`contrib/mullvad/`](contrib/mullvad/README.md).
-- **Platform Status:** Primary tested target is **Linux `x86_64`** (with macOS/BSD Unix-socket and Windows/macOS path scaffolding in place; full native Windows IPC transport & prebuilt multi-OS binaries are on the roadmap).
+**Watching and farming.** Proximity alerts with distance, height and approach speed. Menu adapters that check what they're about to click before clicking (see `examples/smart-spawner.toml`). Balance tracking, Discord alerts, and one-off commands or tab completion as any account.
 
----
+**Accounts.** Microsoft sign-in with a device code, or tokens borrowed read-only from Prism Launcher or Modrinth App, so no browser is needed. Tokens are sealed with `systemd-creds` where it exists, otherwise with an AES-256-GCM key file only you can read.
 
-## Building & Testing
+**A dashboard.** A page on localhost, behind a key: accounts, farms, routes, pins, the relay probe, incidents and a log.
 
-Install **Java 25** and **Rust** (`rustup`; [`daemon/rust-toolchain.toml`](daemon/rust-toolchain.toml) pins the nightly toolchain required by Azalea).
+Every command is listed in [COMMANDS.md](COMMANDS.md).
 
-```bash
-# 1. Run Rust daemon unit tests (110 tests) and clippy linter
-(cd daemon && cargo test && cargo clippy --all-targets -- -D warnings)
+## Building
 
-# 2. Build the Fabric mod JAR (automatically builds and bundles the Rust daemon)
-(cd fabric-mod && ./gradlew jar)
-# Output: fabric-mod/build/libs/tazzyronth-0.1.0-mc26.3.jar
+You need Rust through rustup (it fetches the nightly pinned in `daemon/rust-toolchain.toml`), clang, and the [wild](https://github.com/davidlattimore/wild) linker, which `daemon/.cargo/config.toml` links with. The mod needs Java 25.
+
+```sh
+cd daemon
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo build --release          # target/release/tazzyronth
+
+cd ../fabric-mod
+./gradlew jar                  # build/libs/tazzyronth-0.1.0-mc26.3.jar, daemon included
 ```
 
-To use a custom/prebuilt daemon binary instead of compiling Rust during Gradle packaging:
+`./gradlew jar -PtazzyronthBin=/path/to/tazzyronth` bundles a daemon you built already, and `-PskipDaemon=true` leaves it out.
 
-```bash
-(cd fabric-mod && ./gradlew jar -PtazzyronthBin=/path/to/tazzyronth)
-```
+Release binaries target baseline x86-64, carry aws-lc statically, and run on glibc 2.34 or newer.
 
----
+## Running
 
-## Running Standalone (24/7 Headless Daemon)
-
-```bash
+```sh
 mkdir -p ~/.local/share/tazzyronth
 cp config.example.toml ~/.local/share/tazzyronth/config.toml
-chmod 600 ~/.local/share/tazzyronth/config.toml
-
-# Build and run directly (no systemd required)
-(cd daemon && cargo build --release --bin tazzyronth)
-./daemon/target/release/tazzyronth -c ~/.local/share/tazzyronth/config.toml run
-
-# Print the authenticated loopback web dashboard URL
-./daemon/target/release/tazzyronth -c ~/.local/share/tazzyronth/config.toml dashboard
+chmod 600 ~/.local/share/tazzyronth/config.toml     # it can hold your webhook
+cd ~/.local/share/tazzyronth
+tazzyronth run
 ```
 
-Optional Linux systemd service and desktop launcher templates are provided in [`contrib/systemd/`](contrib/systemd/) and [`contrib/desktop/`](contrib/desktop/).
+Fill in the server, your routes and your workers first; `config.example.toml` explains each part. Once it runs, `tazzyronth dashboard` prints the address of the page, and every other command talks to the running daemon: `tazzyronth status`, `takeover <worker>`, `unpin <worker>`, `probe run <worker>` and so on.
 
----
+For Prism, set Settings → Custom commands → Wrapper command to
 
-## Repository Layout
-
-```text
-tazzyronth/
-  daemon/             # Rust Azalea MC 26.3 fleet, vault, proxy gateway, automation & web daemon
-  fabric-mod/         # MC 26.3 Fabric companion mod (SDF/MSDF UI, accounts, gateway, POV, commands)
-  config.example.toml # Generic direct / SOCKS5 / HTTP configuration template
-  examples/           # Optional generic menu adapter examples (e.g. SmartSpawner)
-  contrib/            # Optional systemd unit, Linux desktop launcher, and optional Mullvad helpers
-  tests/              # E2E, mock SOCKS5, webhook, and RCON test harnesses
+```
+tazzyronth -c /home/you/.local/share/tazzyronth/config.toml play --
 ```
 
----
+Pinned games run under [pasta](https://passt.top) and `setpriv` from util-linux. Relay routes also need [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) at `bin/hev-socks5-tunnel` next to the config.
+
+`contrib/` holds a systemd user unit, a desktop launcher, shell functions (`tz status`, `tzprobe`, ...) and two Mullvad helpers: a preflight check and a route generator. All of it is optional.
+
+## State of things
+
+Linux on x86-64 is what gets used and tested. There's some groundwork for macOS and Windows, but neither is finished. The dashboard works but isn't pretty yet.
+
+## Layout
+
+```
+daemon/        the Rust daemon: bots, routes, the gateway the mod uses, the dashboard
+fabric-mod/    the 26.3 Fabric mod
+contrib/       systemd unit, desktop launcher, shell functions, Mullvad helpers
+examples/      menu adapter examples
+tests/         end-to-end test against a local server, plus stand-in SOCKS5, webhook and RCON
+```
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT

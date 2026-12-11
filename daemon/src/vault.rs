@@ -61,10 +61,19 @@ pub enum VaultMode {
 }
 
 /// Runtime directory for the decrypted Azalea token cache (RAM tmpfs when `XDG_RUNTIME_DIR`
-/// is available, otherwise an owner-only `.runtime/` folder beside the sealed file).
+/// is available, otherwise an owner-only `.runtime/` folder beside the sealed file). Each sealed
+/// cache gets a folder of its own, so two daemons (the mod's sidecar and a standalone one, or a
+/// test run) never read, re-seal or delete each other's decrypted tokens.
 pub fn plain_cache_path(sealed: &Path) -> Result<PathBuf> {
     let dir = match std::env::var("XDG_RUNTIME_DIR").ok().filter(|s| !s.is_empty()) {
-        Some(rt) => PathBuf::from(rt).join("tazzyronth"),
+        Some(rt) => {
+            let base = PathBuf::from(rt).join("tazzyronth");
+            fs::create_dir_all(&base).with_context(|| format!("creating runtime dir {}", base.display()))?;
+            fs::set_permissions(&base, fs::Permissions::from_mode(0o700))?;
+            let abs = std::path::absolute(sealed).unwrap_or_else(|_| sealed.to_path_buf());
+            let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, abs.as_os_str().as_encoded_bytes());
+            base.join(hash.as_ref()[..6].iter().map(|b| format!("{b:02x}")).collect::<String>())
+        }
         None => sealed.parent().unwrap_or_else(|| Path::new(".")).join(".runtime"),
     };
     fs::create_dir_all(&dir).with_context(|| format!("creating runtime dir {}", dir.display()))?;
@@ -391,6 +400,19 @@ pub fn unseal_to_runtime(sealed: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_sealed_cache_gets_its_own_plaintext_path() {
+        // XDG_RUNTIME_DIR is read, not set: tests run in parallel and share the environment.
+        let a = plain_cache_path(Path::new("/srv/one/auth.cred")).unwrap();
+        let b = plain_cache_path(Path::new("/srv/two/auth.cred")).unwrap();
+        assert_ne!(a, b, "two daemons must not share decrypted tokens");
+        assert_eq!(a, plain_cache_path(Path::new("/srv/one/auth.cred")).unwrap(), "the same cache always lands in the same place");
+        if std::env::var("XDG_RUNTIME_DIR").is_ok_and(|s| !s.is_empty()) {
+            let _ = fs::remove_dir(a.parent().unwrap());
+            let _ = fs::remove_dir(b.parent().unwrap());
+        }
+    }
 
     #[test]
     fn aes_gcm_vault_round_trips_and_rejects_tamper() {

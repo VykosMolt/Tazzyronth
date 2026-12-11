@@ -64,33 +64,43 @@ def sha256Of = { File f ->
     md.digest().collect { String.format('%02x', it) }.join('')
 }
 
+def isOffline = gradle.startParameter.offline
+def javaBin = "${System.getProperty('java.home')}/bin/java"
+def awToolFile = layout.projectDirectory.file('tools/ApplyAccessWidener.java').asFile
+def asmToolsClasspath = files(configurations.asmTools)
+
 tasks.register('downloadMinecraftClient') {
     group = 'build setup'
     description = "Downloads and verifies the official Minecraft ${minecraftVersion} client JAR."
     inputs.property('clientSha1', minecraftClientSha1)
     outputs.file(minecraftClientJar)
+    def offlineMode = isOffline
+    def mcClientJar = minecraftClientJar
+    def mcClientUrl = minecraftClientUrl
+    def mcClientSha1 = minecraftClientSha1
+    def mcVersion = minecraftVersion
     onlyIf {
-        !(minecraftClientJar.exists() && sha1Of(minecraftClientJar) == minecraftClientSha1)
+        !(mcClientJar.exists() && sha1Of(mcClientJar) == mcClientSha1)
     }
     doLast {
-        if (gradle.startParameter.offline) {
-            throw new GradleException("Minecraft ${minecraftVersion} client JAR is missing or invalid. Run once online.")
+        if (offlineMode) {
+            throw new GradleException("Minecraft ${mcVersion} client JAR is missing or invalid. Run once online.")
         }
-        minecraftClientJar.parentFile.mkdirs()
-        def tmp = Files.createTempFile(minecraftClientJar.parentFile.toPath(), 'client-', '.jar')
+        mcClientJar.parentFile.mkdirs()
+        def tmp = Files.createTempFile(mcClientJar.parentFile.toPath(), 'client-', '.jar')
         try {
-            logger.lifecycle("Downloading Minecraft ${minecraftVersion} client JAR from Mojang...")
-            def connection = new URI(minecraftClientUrl).toURL().openConnection()
+            logger.lifecycle("Downloading Minecraft ${mcVersion} client JAR from Mojang...")
+            def connection = new URI(mcClientUrl).toURL().openConnection()
             connection.connectTimeout = 30000
             connection.readTimeout = 30000
             connection.inputStream.withCloseable { input ->
                 Files.copy(input, tmp, StandardCopyOption.REPLACE_EXISTING)
             }
             def actual = sha1Of(tmp.toFile())
-            if (actual != minecraftClientSha1) {
-                throw new GradleException("SHA-1 mismatch for client.jar: expected ${minecraftClientSha1}, got ${actual}")
+            if (actual != mcClientSha1) {
+                throw new GradleException("SHA-1 mismatch for client.jar: expected ${mcClientSha1}, got ${actual}")
             }
-            Files.move(tmp, minecraftClientJar.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            Files.move(tmp, mcClientJar.toPath(), StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(tmp)
         }
@@ -103,17 +113,25 @@ tasks.register('applyAccessWidener', Exec) {
     dependsOn tasks.named('downloadMinecraftClient')
     inputs.file(minecraftClientJar)
     inputs.file(accessWidenerFile)
-    inputs.file(file('tools/ApplyAccessWidener.java'))
-    inputs.files(configurations.asmTools)
+    inputs.file(awToolFile)
+    inputs.files(asmToolsClasspath)
     outputs.file(minecraftWidenedJar)
+    def mcClientJar = minecraftClientJar
+    def awFile = accessWidenerFile
+    def mcWidenedJar = minecraftWidenedJar
+    def toolFile = awToolFile
+    def asmCp = asmToolsClasspath
+    def javaExe = javaBin
     doFirst {
         commandLine(
-            "${System.getProperty('java.home')}/bin/java",
-            '-cp', configurations.asmTools.asPath,
-            file('tools/ApplyAccessWidener.java').absolutePath,
-            minecraftClientJar.absolutePath,
-            accessWidenerFile.absolutePath,
-            minecraftWidenedJar.absolutePath
+            javaExe,
+            '-XX:+UseParallelGC',
+            '-XX:TieredStopAtLevel=1',
+            '-cp', asmCp.asPath,
+            toolFile.absolutePath,
+            mcClientJar.absolutePath,
+            awFile.absolutePath,
+            mcWidenedJar.absolutePath
         )
     }
 }
@@ -213,8 +231,6 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 25
     options.encoding = 'UTF-8'
     options.compilerArgs.addAll(['-proc:none', '-Xmaxerrs', '200'])
-    options.fork = true
-    options.forkOptions.memoryMaximumSize = '2g'
 }
 
 // Detect host OS/arch tag for bundling the Tazzyronth Rust daemon binary.
@@ -225,19 +241,20 @@ def archTag = (rawArch.contains('aarch64') || rawArch.contains('arm64')) ? 'aarc
 def hostPlatformTag = "${osTag}-${archTag}"
 def exeExt = osTag == 'windows' ? '.exe' : ''
 
-def daemonPrebuilt = findProperty('tazzyronthBin')
-def skipDaemon = Boolean.parseBoolean((findProperty('skipDaemon') ?: 'false').toString())
-def daemonDir = file('../daemon')
+def daemonPrebuilt = providers.gradleProperty('tazzyronthBin').orNull
+def skipDaemon = providers.gradleProperty('skipDaemon').map { Boolean.parseBoolean(it) }.getOrElse(false)
+def daemonDir = layout.projectDirectory.dir('../daemon').asFile
 def daemonOutDir = layout.buildDirectory.dir("tazzyronth-bin/${hostPlatformTag}")
+def daemonPrebuiltFile = (daemonPrebuilt != null && !daemonPrebuilt.isBlank()) ? layout.projectDirectory.file(daemonPrebuilt).asFile : null
 
 def buildDaemon = tasks.register('buildDaemon') {
     group = 'build'
     description = "Builds (or stages) the native ${hostPlatformTag} tazzyronth Rust daemon binary and its SHA-256 manifest."
     enabled = !skipDaemon && daemonDir.isDirectory()
-    inputs.property('tazzyronthBin', daemonPrebuilt?.toString() ?: '')
+    inputs.property('tazzyronthBin', daemonPrebuilt ?: '')
     inputs.property('hostPlatformTag', hostPlatformTag)
-    if (daemonPrebuilt != null && !daemonPrebuilt.toString().isBlank()) {
-        inputs.file(file(daemonPrebuilt.toString()))
+    if (daemonPrebuiltFile != null) {
+        inputs.file(daemonPrebuiltFile)
     } else {
         inputs.files(fileTree(dir: daemonDir, includes: [
             'Cargo.toml',
@@ -250,23 +267,29 @@ def buildDaemon = tasks.register('buildDaemon') {
         ], excludes: ['**/target/**']))
     }
     outputs.dir(daemonOutDir)
+    def offlineMode = isOffline
+    def prebuiltFile = daemonPrebuiltFile
+    def daemonDirRef = daemonDir
+    def daemonOutDirRef = daemonOutDir
+    def osTagRef = osTag
+    def archTagRef = archTag
+    def exeExtRef = exeExt
     doLast {
-        def binName = "tazzyronth${exeExt}"
+        def binName = "tazzyronth${exeExtRef}"
         def srcBin
-        if (daemonPrebuilt != null && !daemonPrebuilt.toString().isBlank()) {
-            srcBin = file(daemonPrebuilt.toString())
+        if (prebuiltFile != null) {
+            srcBin = prebuiltFile
             if (!srcBin.isFile()) {
                 throw new GradleException("tazzyronthBin not found: ${srcBin}")
             }
         } else {
             def cmd = ['cargo', 'build', '--release', '--bin', 'tazzyronth']
-            if (gradle.startParameter.offline) {
+            if (offlineMode) {
                 cmd << '--offline'
             }
             def pb = new ProcessBuilder(cmd)
-            pb.directory(daemonDir)
-            if (osTag == 'linux' && archTag == 'x86_64') {
-                pb.environment().put('RUSTFLAGS', '-C target-cpu=x86-64 -C link-arg=-fuse-ld=bfd')
+            pb.directory(daemonDirRef)
+            if (osTagRef == 'linux' && archTagRef == 'x86_64') {
                 pb.environment().put('CFLAGS', '-march=x86-64 -mtune=generic -std=gnu11 -D_GNU_SOURCE')
                 pb.environment().put('CXXFLAGS', '-march=x86-64 -mtune=generic')
             }
@@ -278,12 +301,12 @@ def buildDaemon = tasks.register('buildDaemon') {
             if (rc != 0) {
                 throw new GradleException("cargo build --release failed with exit code ${rc}")
             }
-            srcBin = new File(daemonDir, "target/release/${binName}")
+            srcBin = new File(daemonDirRef, "target/release/${binName}")
             if (!srcBin.isFile()) {
                 throw new GradleException("Expected daemon binary missing: ${srcBin}")
             }
         }
-        def outDir = daemonOutDir.get().asFile
+        def outDir = daemonOutDirRef.get().asFile
         outDir.mkdirs()
         def dstBin = new File(outDir, binName)
         Files.copy(srcBin.toPath(), dstBin.toPath(), StandardCopyOption.REPLACE_EXISTING)
@@ -293,10 +316,11 @@ def buildDaemon = tasks.register('buildDaemon') {
     }
 }
 
+def modVersion = project.version.toString()
 tasks.named('processResources') {
-    inputs.property('version', project.version)
+    inputs.property('version', modVersion)
     filesMatching('fabric.mod.json') {
-        expand('version': project.version)
+        expand('version': modVersion)
     }
 }
 

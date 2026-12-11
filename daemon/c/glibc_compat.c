@@ -30,3 +30,7 @@ extern double __tazzy_compat_hypot(double x, double y);
 double __wrap_hypot(double x, double y) {
     return __tazzy_compat_hypot(x, y);
 }
+
+/* Rust std probes pidfd_spawnp/pidfd_getpid (GLIBC 2.39) through weak references. Defining them here at
+ * address 0 resolves those references locally, so std takes its fallback and no GLIBC_2.39 version is needed. */
+__asm__(".globl pidfd_spawnp\n.set pidfd_spawnp, 0\n.globl pidfd_getpid\n.set pidfd_getpid, 0");

@@ -88,68 +88,6 @@ pub struct Config {
     pub clients: Vec<Client>,
     #[serde(default, rename = "adapter")]
     pub adapters: HashMap<String, Adapter>,
-    /// Jobs a worker can be given with `task <worker> <task>` (see `Task`).
-    #[serde(default, rename = "task")]
-    pub tasks: Vec<Task>,
-}
-
-/// A job for one worker: send `commands` in turn, one per round, until something in `until_entities` is in sight
-/// or a chat line contains something in `until_chat`, then report it to the webhook and stop where it is.
-/// A round ends `settle_secs` after the worker moved (a teleport or a change of server), or `round_secs` after its
-/// command if it did not move.
-#[derive(Deserialize, Clone, Debug)]
-#[serde(deny_unknown_fields)]
-pub struct Task {
-    pub id: String,
-    /// Chat commands without the slash, e.g. "rtp oceania".
-    pub commands: Vec<String>,
-    /// "in-turn" (default) or "random".
-    #[serde(default)]
-    pub order: Order,
-    #[serde(default = "default_round")]
-    pub round_secs: f64,
-    #[serde(default = "default_settle")]
-    pub settle_secs: f64,
-    /// Entity type names, e.g. "allay" or "minecraft:allay"; checked when the config is read.
-    #[serde(default, deserialize_with = "deserialize_entity_kinds")]
-    pub until_entities: Vec<azalea::registry::builtin::EntityKind>,
-    /// Matched case-insensitively against each new chat line.
-    #[serde(default)]
-    pub until_chat: Vec<String>,
-    /// Stop after this many rounds; 0 for no limit.
-    #[serde(default)]
-    pub max_rounds: u64,
-    /// Post player alerts while the task runs (players are tracked and shown either way).
-    #[serde(default)]
-    pub player_alerts: bool,
-}
-
-/// How a task goes through its commands: in the order written, or shuffled (each one once per pass, never the same
-/// one twice running).
-#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-pub enum Order {
-    #[default]
-    InTurn,
-    Random,
-}
-fn default_round() -> f64 {
-    20.0
-}
-fn default_settle() -> f64 {
-    6.0
-}
-
-fn deserialize_entity_kinds<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<azalea::registry::builtin::EntityKind>, D::Error> {
-    let names = Vec::<String>::deserialize(d)?;
-    let mut out = Vec::with_capacity(names.len());
-    for raw in names {
-        let id = azalea::Identifier::new(&raw);
-        let kind = azalea::registry::builtin::EntityKind::try_from(id)
-            .map_err(|_| serde::de::Error::custom(format!("unknown entity kind {raw:?}")))?;
-        out.push(kind);
-    }
-    Ok(out)
 }
 
 fn default_db() -> PathBuf {
@@ -550,6 +488,60 @@ pub fn write_server(path: &str, addr: &str) -> Result<()> {
     Ok(())
 }
 
+/// Replace a file that only its owner may read, in one step.
+pub fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    // A symlinked file is replaced where it really is, and the link kept.
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let tmp = path.with_extension("new");
+    // Created fresh, so a leftover temp file cannot lend it wider permissions.
+    let _ = std::fs::remove_file(&tmp);
+    let written = (|| -> Result<()> {
+        let mut f = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written.with_context(|| format!("writing {}", path.display()))
+}
+
+/// The config text with worker `id`, and a [[client]] of its player, on `route`, after appending
+/// `new_route` (a [[route]] block) when given. Fails, changing nothing, unless the result loads.
+pub fn with_worker_route(text: &str, id: &str, player: &str, route: &str, new_route: Option<&str>) -> Result<String> {
+    let value = |l: &str, key: &str| l.split_once('=').filter(|(k, _)| k.trim() == key).map(|(_, v)| v.trim().trim_matches('"').to_string());
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    // A table runs from its header to the next header.
+    let heads: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].trim_start().starts_with('[')).chain([lines.len()]).collect();
+    let mut moved = false;
+    for span in heads.windows(2) {
+        let (a, b) = (span[0], span[1]);
+        let worker = lines[a].trim() == "[[worker]]";
+        let ours = match lines[a].trim() {
+            "[[worker]]" => (a..b).any(|i| value(&lines[i], "id").as_deref() == Some(id)),
+            "[[client]]" => (a..b).any(|i| value(&lines[i], "player").is_some_and(|p| p.eq_ignore_ascii_case(player))),
+            _ => false,
+        };
+        for line in lines[a..b].iter_mut().filter(|_| ours) {
+            if value(line, "route").is_some() {
+                *line = format!("route = {route:?}");
+                moved |= worker;
+            }
+        }
+    }
+    ensure!(moved, "worker {id} has no plain `route = ...` line in the config");
+    let mut out = lines.join("\n") + "\n";
+    if let Some(block) = new_route {
+        out = format!("{out}\n{block}");
+    }
+    let cfg = Config::parse(&out).context("with this change the config would not load, so nothing was changed")?;
+    ensure!(cfg.workers.iter().any(|w| w.id == id && w.route == route), "the config did not take the new route, so nothing was changed");
+    Ok(out)
+}
+
 impl Config {
     pub fn load(path: &str) -> Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
@@ -627,12 +619,6 @@ impl Config {
             ensure!(a.actions.contains_key(&f.action), "farm {}: adapter {} has no action {}", f.id, f.adapter, f.action);
             ensure!(f.interval_hours.is_none_or(|h| h > 0.0), "farm {}: interval_hours must be positive", f.id);
             ensure!(f.interval_max_hours.is_none_or(|h| h >= f.interval_hours.unwrap_or(h)), "farm {}: interval_max_hours is below interval_hours", f.id);
-        }
-        let mut seen = std::collections::HashSet::new();
-        for t in &self.tasks {
-            ensure!(seen.insert(&t.id) && t.id != "stop", "duplicate or reserved task id {}", t.id);
-            ensure!(!t.commands.is_empty() && t.commands.iter().all(|c| !c.trim().is_empty()), "task {}: needs commands", t.id);
-            ensure!(t.round_secs > 0.0 && t.settle_secs >= 0.0, "task {}: round_secs must be positive and settle_secs not negative", t.id);
         }
         for (name, a) in &self.adapters {
             ensure!(
@@ -908,24 +894,6 @@ mod tests {
     }
 
     #[test]
-    fn tasks_parse_their_entity_names_and_are_validated() {
-        let base = TWO.replace("ROUTE", "r2");
-        let task = "[[task]]\nid = \"allay-hunt\"\ncommands = [\"rtp\", \"rtp oceania\"]\nuntil_entities = [\"allay\", \"minecraft:vex\"]\n";
-        let cfg = Config::parse(&format!("{base}{task}")).unwrap();
-        let t = &cfg.tasks[0];
-        assert_eq!((t.round_secs, t.settle_secs, t.max_rounds), (20.0, 6.0, 0));
-        assert_eq!(t.order, Order::InTurn);
-        assert_eq!(Config::parse(&format!("{base}{task}order = \"random\"\n")).unwrap().tasks[0].order, Order::Random);
-        assert!(Config::parse(&format!("{base}{task}order = \"shuffle\"\n")).is_err());
-        assert_eq!(t.until_entities, vec![azalea::registry::builtin::EntityKind::Allay, azalea::registry::builtin::EntityKind::Vex]);
-        // a misspelt entity is refused when the config is read, not discovered after hours of searching
-        assert!(Config::parse(&format!("{base}{}", task.replace("\"allay\"", "\"alay\""))).is_err());
-        assert!(Config::parse(&format!("{base}{}", task.replace("[\"rtp\", \"rtp oceania\"]", "[]"))).is_err());
-        assert!(Config::parse(&format!("{base}{task}{task}")).is_err());
-        assert!(Config::parse(&format!("{base}{}", task.replace("allay-hunt", "stop"))).is_err());
-    }
-
-    #[test]
     fn worker_sneak_defaults_off_and_parses_on() {
         let base = TWO.replace("ROUTE", "r2");
         let cfg = Config::parse(&format!("{base}sneak = true\n")).unwrap();
@@ -942,6 +910,41 @@ mod tests {
         assert_eq!(farm(Some(15.0), None).interval_ms(), 54_000_000);
         let ranged = farm(Some(1.0), Some(2.0)).interval_ms();
         assert!((3_600_000..=7_200_000).contains(&ranged));
+    }
+
+    #[test]
+    fn a_worker_and_its_client_move_to_another_route() {
+        let text = "server = \"s\"\n[[route]]\nid = \"r1\"\nauto_check = true\n[[route]]\nid = \"r2\"\nauto_check = true\n\
+                    [[worker]]\nid = \"a\"\naccount = \"offline:a\"\nroute = \"r1\"\nprism_profile = \"Alt\"\n\
+                    [[client]]\nplayer = \"alt\"\nroute = \"r1\"\n\
+                    [[worker]]\nid = \"b\"\naccount = \"offline:b\"\nroute = \"r2\"\n";
+        let new = "[[route]]\nid = \"r3\"\nproxy = \"socks5://10.0.0.1:1080\"\nauto_check = true\nexpect = \"10.0.0.1\"\n";
+        let cfg = Config::parse(&with_worker_route(text, "a", "Alt", "r3", Some(new)).unwrap()).unwrap();
+        assert_eq!(cfg.worker("a").route, "r3");
+        assert_eq!(cfg.clients[0].route, "r3");
+        assert_eq!(cfg.worker("b").route, "r2");
+        assert_eq!(cfg.routes.len(), 3);
+        // A route that does not exist, or a worker that does not, changes nothing.
+        assert!(with_worker_route(text, "a", "Alt", "nope", None).is_err());
+        assert!(with_worker_route(text, "c", "c", "r2", None).is_err());
+    }
+
+    #[test]
+    fn route_edits_touch_only_the_worker_and_refuse_layouts_they_cannot_read() {
+        let base = "server = \"s\"\n[[route]]\nid = \"r1\"\nauto_check = true\n[[route]]\nid = \"r2\"\nauto_check = true\n\
+                    [[route]]\nid = \"r3\"\nauto_check = true\nexpect = \"203.0.113.3\"\n\
+                    [[client]]\nplayer = \"z\"\nroute = \"r3\"\n\
+                    [[worker]]\nid = \"a\"\naccount = \"offline:a\"\nroute = \"r1\"\n";
+        // CRLF line ends read the same; another player's client and every other table stay as they are.
+        let crlf = base.replace('\n', "\r\n");
+        let moved = with_worker_route(&crlf, "a", "a", "r2", None).unwrap();
+        assert_eq!(Config::parse(&moved).unwrap().worker("a").route, "r2");
+        assert_eq!(Config::parse(&moved).unwrap().clients[0].route, "r3");
+        // A header the edit cannot recognise is refused rather than guessed at.
+        let commented = base.replace("[[worker]]\n", "[[worker]] # main alt\n");
+        assert!(with_worker_route(&commented, "a", "a", "r2", None).is_err());
+        let single = base.replace("id = \"a\"", "id = 'a'");
+        assert!(with_worker_route(&single, "a", "a", "r2", None).is_err());
     }
 
     #[test]

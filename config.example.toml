@@ -10,7 +10,8 @@
 # Leave empty when running solely as an on-demand Fabric mod sidecar.
 server = "play.example.net"
 
-# Storage paths (relative to this config file's directory).
+# Storage paths, relative to the directory the daemon runs in (the systemd unit and `tz` run it in
+# the data directory).
 db = "tazzyronth.db"
 socket = "tazzyronth.sock"
 gateway_socket = "tazzyronth-gateway.sock"
@@ -24,7 +25,7 @@ vault_mode = "auto"
 
 # Optional network preflight command (disabled by default).
 # If set, must exit 0 before workers connect.
-# preflight = ["scripts/check-network.sh"]
+# preflight_cmd = ["scripts/check-network.sh"]
 
 # Optional Linux CPU affinity pinning (e.g. "0-3", or "off" to disable).
 cpu_affinity = "off"
@@ -44,8 +45,8 @@ chat_signing = false
 
 # Proximity watcher defaults.
 [watch]
-warn_distance = 64.0
-critical_distance = 24.0
+warning_blocks = 64.0
+critical_blocks = 24.0
 ignore_players = []
 
 # Optional Discord webhook notifications (or set TAZZY_WEBHOOK env var).
@@ -59,14 +60,19 @@ discord_webhook = ""
 [[route]]
 id = "direct"
 # No proxy URL = direct connection.
+# The daemon looks the exit address up before anything connects (needed for a route that carries
+# a worker while unique_egress is on): auto_check asks api4/api6.ipify.org through the route, or
+# list your own IP echo pages with check_urls = ["https://ipv4.am.i.mullvad.net/ip", "https://ipv6.am.i.mullvad.net/ip"].
+auto_check = true
 
-# Example SOCKS5 proxy route with optional exit-IP verification:
+# Example SOCKS5 proxy route, pinned to the exit it must show:
 # [[route]]
 # id = "proxy-01"
 # proxy = "socks5://user:pass@203.0.113.10:1080"
+# auto_check = true
 # expect = "203.0.113.10"
 
-# Example HTTP CONNECT proxy route:
+# Example HTTP CONNECT proxy route (not for workers: a game connection needs SOCKS5):
 # [[route]]
 # id = "proxy-02"
 # proxy = "http://user:pass@203.0.113.11:8080"

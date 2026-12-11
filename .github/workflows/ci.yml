@@ -15,6 +15,12 @@ jobs:
         run: |
           cd daemon
           rustup show
+      - name: Install wild linker
+        run: |
+          curl -fsSL -o wild.tgz https://github.com/davidlattimore/wild/releases/download/0.11.0/wild-linker-0.11.0-x86_64-unknown-linux-gnu.tar.gz
+          echo "25012a78de164686f552b7703b5d0223adab4829c79cd1fb351108221d61c7d8  wild.tgz" | sha256sum -c -
+          tar -xzf wild.tgz
+          sudo install -m 755 wild-linker-0.11.0-x86_64-unknown-linux-gnu/wild /usr/local/bin/wild
       - name: Run Rust tests and clippy
         env:
           AWS_LC_SYS_USE_SYSTEM: "0"

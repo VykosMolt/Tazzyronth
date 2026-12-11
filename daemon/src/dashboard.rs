@@ -15,9 +15,10 @@ use tokio::{
 use crate::{db::new_id, fleet};
 
 const PAGE: &str = include_str!("dashboard.html");
+const RELAY_LIST_MAX: usize = 256 * 1024;
 
 /// What the page may ask for. Not `backup`: that writes a file wherever it is told.
-const ALLOWED: &[&str] = &["server", "restart", "shutdown", "stop", "start", "pause", "resume", "takeover", "release", "sneak", "collect", "inspect", "approve", "accept-route", "critical", "exec", "task"];
+const ALLOWED: &[&str] = &["server", "restart", "shutdown", "stop", "start", "pause", "resume", "takeover", "release", "sneak", "collect", "inspect", "approve", "accept-route", "set-route", "close", "critical", "exec", "pin", "unpin", "probe"];
 
 /// Where the page's key is kept: next to the state database, readable by the owner only.
 pub fn key_path(cfg: &crate::config::Config) -> std::path::PathBuf {
@@ -64,9 +65,11 @@ async fn read_request(s: &mut TcpStream) -> Result<Option<(Vec<u8>, usize)>> {
     };
     // Take the body before answering, also when refusing: closing on unread data resets the connection.
     let head = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
-    let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0).min(1024);
+    // A command is one line; only a relay list (pasted or imported) is long.
+    let cap = if head.starts_with("post /api/relays ") { RELAY_LIST_MAX } else { 1024 };
+    let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0).min(cap);
     while buf.len() < head_end + len {
-        let mut chunk = [0u8; 1024];
+        let mut chunk = [0u8; 8192];
         let n = s.read(&mut chunk).await?;
         if n == 0 {
             break;
@@ -138,7 +141,18 @@ async fn answer(mut s: TcpStream, addr: &str, token: &str, key: &str) -> Result<
                     ("403 Forbidden", "text/plain", "not available from the dashboard".to_string())
                 }
             }
-            ("GET", "/api/state" | "/api/activity") | ("POST", "/api/command") => ("403 Forbidden", "text/plain", "missing token".to_string()),
+            ("GET", "/api/relays") if has_token => ("200 OK", "text/plain; charset=utf-8", crate::relays::read_list()),
+            ("POST", "/api/relays") if has_token && header("content-length").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) > RELAY_LIST_MAX => {
+                ("413 Payload Too Large", "text/plain", format!("not saved: the list is over {} KiB", RELAY_LIST_MAX / 1024))
+            }
+            ("POST", "/api/relays") if has_token => {
+                let body = &buf[head_end.min(buf.len())..];
+                match std::str::from_utf8(body).map_err(anyhow::Error::from).and_then(crate::relays::write_list) {
+                    Ok(n) => ("200 OK", "text/plain; charset=utf-8", format!("saved: {n} relays")),
+                    Err(e) => ("400 Bad Request", "text/plain", format!("not saved: {e:#}")),
+                }
+            }
+            ("GET", "/api/state" | "/api/activity" | "/api/relays") | ("POST", "/api/command" | "/api/relays") => ("403 Forbidden", "text/plain", "missing token".to_string()),
             _ => ("404 Not Found", "text/plain", "not found".to_string()),
         }
     };

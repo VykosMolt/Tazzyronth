@@ -1167,34 +1167,7 @@ public final class MultiDaemonManager {
       return this.requireClient().request("multi_map_clear", p, DEFAULT_TIMEOUT);
    }
 
-   // ---- Phase 6: Tazzyronth Automation Suite (Spawners, Tasks, Proximity, Economy) ----
-
-   public JsonObject taskList() throws IOException {
-      return this.requireClient().request("task_list", null, DEFAULT_TIMEOUT);
-   }
-
-   public JsonObject taskUpsert(JsonObject spec) throws IOException {
-      return this.requireClient().request("task_upsert", spec, DEFAULT_TIMEOUT);
-   }
-
-   public JsonObject taskDelete(String id) throws IOException {
-      JsonObject p = new JsonObject();
-      p.addProperty("id", id);
-      return this.requireClient().request("task_delete", p, DEFAULT_TIMEOUT);
-   }
-
-   public JsonObject taskStart(String worker, String taskId) throws IOException {
-      JsonObject p = new JsonObject();
-      p.addProperty("worker", worker);
-      p.addProperty("task_id", taskId);
-      return this.requireClient().request("task_start", p, DEFAULT_TIMEOUT);
-   }
-
-   public JsonObject taskStop(String worker) throws IOException {
-      JsonObject p = new JsonObject();
-      p.addProperty("worker", worker);
-      return this.requireClient().request("task_stop", p, DEFAULT_TIMEOUT);
-   }
+   // ---- Phase 6: Tazzyronth Automation Suite (Spawners, Proximity, Economy) ----
 
    public JsonObject farmList() throws IOException {
       return this.requireClient().request("farm_list", null, DEFAULT_TIMEOUT);

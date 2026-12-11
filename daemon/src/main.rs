@@ -18,7 +18,9 @@ mod multi_ops;
 mod notify;
 mod pilot_ops;
 mod policy_ops;
+mod pins;
 mod prism;
+mod relays;
 mod usage;
 mod vault;
 mod watch;
@@ -52,8 +54,8 @@ use crate::{
 };
 
 const USAGE: &str = "usage: tazzyronth [-c config.toml] serve [--data-dir <dir>] [--client-pid <pid>] | run | import-prism [<player>... | --all] | import-modrinth [<player>... | --all] | add-account <worker> <email> <route> | login <worker|email> | dashboard | <command>
-commands: status | server [address] | refresh [worker] | farms | routes | incidents | log [lines] | pause|resume|takeover <worker> | release <worker> [--force] | task <worker> <task>|stop | sneak <worker> [on|off] |
-          collect <farm> [--in <dur>] | inspect <farm> | approve <farm> [--reset] | accept-route <route> | critical <message> | backup <path>";
+commands: status | server [address] | refresh [worker] | farms | routes | incidents | log [lines] | pause|resume|takeover <worker> | release <worker> [--force] | pin|unpin <worker or player> | probe [list|run <worker> ...|stop] | sneak <worker> [on|off] |
+          collect <farm> [--in <dur>] | inspect <farm> | approve <farm> [--reset] | accept-route <route> | set-route <worker> <route, relay or proxy> | close <incident key> | critical <message> | backup <path>";
 
 fn main() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -165,6 +167,10 @@ fn main() -> Result<()> {
                 }
             }
             Ok(())
+        }
+        "probe" if args.get(1).is_some_and(|a| a == "run") => {
+            ask(&cfg, &args.join(" "))?;
+            follow_probe(&cfg)
         }
         _ => ask(&cfg, &args.join(" ")),
     }
@@ -455,20 +461,29 @@ fn play(cfg: &Config, path: &str, args: &[String]) -> Result<()> {
 
     let label = player.as_deref().unwrap_or("<unknown>");
     let route = resolve_play_route(cfg, player.as_deref(), uuid.as_deref()).map_err(|e| refuse(format!("{label}: {e}")))?;
-    let Some(route) = route else {
-        if let Some(bytes) = replay_stdin {
+    let unrouted = |replay: Option<Vec<u8>>| -> Result<()> {
+        if let Some(bytes) = replay {
             stage_stdin(&bytes).map_err(|e| refuse(format!("{label}: passing Prism launch input to game: {e:#}")))?;
         }
-        return Err(std::process::Command::new(program).args(rest).exec().into());
+        Err(std::process::Command::new(program).args(rest).exec().into())
     };
-    if route.expect.is_none() || !route.has_egress_check() {
-        return Err(refuse(format!("{label}'s route {} has no egress check and pinned exit (expect)", route.id)));
+    let Some(route) = route else { return unrouted(replay_stdin) };
+    // The name the pin is kept under: the worker's or [[client]]'s, also when the launch named the player differently.
+    let owner = play_owner(cfg, player.as_deref(), uuid.as_deref()).unwrap_or(label).to_string();
+    let home = std::fs::canonicalize(path)?.parent().map(Path::to_path_buf).unwrap_or_default();
+    let state = pins::State::open(&home.join(&cfg.db));
+    if state.unpinned(&[&owner, label]) {
+        return unrouted(replay_stdin);
+    }
+    let db_pin = state.route_pin(&route.id);
+    if (route.expect.is_none() && db_pin.is_none()) || !route.has_egress_check() {
+        return Err(refuse(format!("{label}'s route {} has no egress check and pinned exit", route.id)));
     }
     let seen = if let Some((check, check_args)) = route.check_cmd.split_first() {
         let out = std::process::Command::new(check).args(check_args).output().with_context(|| format!("route {}: running its check", route.id))?;
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if !out.status.success() {
-            let pinned = route.pinned_label(None).unwrap_or_default();
+            let pinned = route.pinned_label(db_pin.as_deref()).unwrap_or_default();
             return Err(refuse(format!("{label}: route {} check failed (pinned {pinned})", route.id)));
         }
         text
@@ -478,29 +493,48 @@ fn play(cfg: &Config, path: &str, args: &[String]) -> Result<()> {
             .block_on(egress::probe_urls(parsed.as_ref(), &route.check_urls, cfg.require_ipv6))
             .map_err(|e| refuse(format!("{label}: route {} check failed: {e}", route.id)))?
     };
-    if !route.matches_pinned(&seen, None) {
-        let pinned = route.pinned_label(None).unwrap_or_default();
+    if !route.matches_pinned(&seen, db_pin.as_deref()) {
+        let pinned = route.pinned_label(db_pin.as_deref()).unwrap_or_default();
         return Err(refuse(format!("{label}: route {} leaves from {:?}, not its pinned {pinned}", route.id, seen)));
     }
-    let Some(relay) = route.proxy_host()? else {
-        if let Some(bytes) = replay_stdin {
-            stage_stdin(&bytes).map_err(|e| refuse(format!("{label}: passing Prism launch input to game: {e:#}")))?;
-        }
-        return Err(std::process::Command::new(program).args(rest).exec().into());
-    };
-    let relay = std::net::ToSocketAddrs::to_socket_addrs(relay.as_str())?.find(std::net::SocketAddr::is_ipv4).with_context(|| format!("route {}: no IPv4 address for {relay}", route.id))?;
-    let home = std::fs::canonicalize(path)?.parent().map(Path::to_path_buf).unwrap_or_default();
     if let Some(bytes) = replay_stdin {
         stage_stdin(&bytes).map_err(|e| refuse(format!("{label}: passing Prism launch input to game: {e:#}")))?;
     }
-    let err = std::process::Command::new("pasta")
-        .args(["--config-net", "-q", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--", "sh", "-c", ROUTED, "sh"])
-        .args([relay.ip().to_string(), relay.port().to_string()])
-        .arg(program)
-        .args(rest)
-        .env("TAZZY_TUNNEL", home.join("bin/hev-socks5-tunnel"))
-        .exec();
+    // Every pinned game runs under pasta, carrying the marker that `unpin` finds it by. The game dies with
+    // its pasta (setpriv's parent-death signal), whether `unpin` or Prism's Kill ended it, so no game is
+    // left running without its network. A relayed route's only way out is the relay.
+    let marker = format!("{}{owner}", pins::MARKER);
+    let mut pasta = std::process::Command::new("pasta");
+    pasta.args(["--config-net", "-q", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--", "setpriv", "--pdeathsig", "KILL", "sh", "-c"]);
+    match route.proxy_host()? {
+        Some(relay) => {
+            let relay = std::net::ToSocketAddrs::to_socket_addrs(relay.as_str())?
+                .find(std::net::SocketAddr::is_ipv4)
+                .with_context(|| format!("route {}: no IPv4 address for {relay}", route.id))?;
+            pasta.args([ROUTED, marker.as_str()]).args([relay.ip().to_string(), relay.port().to_string()]).env("TAZZY_TUNNEL", home.join("bin/hev-socks5-tunnel"));
+        }
+        // ponytail: the namespace uses the host's /etc/resolv.conf; a loopback resolver (systemd-resolved's stub)
+        // is not reachable from inside it, so DNS would fail closed there. Bind a resolv.conf as ROUTED does if that shows up.
+        None => {
+            pasta.args([r#"exec "$@""#, marker.as_str()]);
+        }
+    }
+    let err = pasta.arg(program).args(rest).exec();
     Err(refuse(format!("{label}: could not start pasta: {err}")))
+}
+
+/// The worker's or [[client]]'s player name a launched game belongs to.
+fn play_owner<'a>(cfg: &'a Config, player: Option<&str>, uuid: Option<&str>) -> Option<&'a str> {
+    let compact = uuid.map(|u| u.replace('-', "")).unwrap_or_default();
+    cfg.workers
+        .iter()
+        .find(|w| {
+            player.is_some_and(|p| w.player().eq_ignore_ascii_case(p))
+                || (!compact.is_empty()
+                    && w.account.strip_prefix("prism:").or_else(|| w.account.strip_prefix("modrinth:")).is_some_and(|k| k.replace('-', "").eq_ignore_ascii_case(&compact)))
+        })
+        .map(|w| w.player())
+        .or_else(|| cfg.clients.iter().find(|c| player.is_some_and(|p| c.player.eq_ignore_ascii_case(p))).map(|c| c.player.as_str()))
 }
 
 fn count(n: usize, what: &str) -> String {
@@ -689,11 +723,35 @@ fn pin_cpus(spec: &str) -> Result<Option<String>> {
 }
 
 /// Send one command to the running daemon and print its answer.
-fn ask(cfg: &Config, line: &str) -> Result<()> {
+fn ask_text(cfg: &Config, line: &str) -> Result<String> {
     let mut s = UnixStream::connect(&cfg.socket).with_context(|| format!("no daemon on {} (start one with: tazzyronth run)", cfg.socket.display()))?;
     writeln!(s, "{line}")?;
     let mut out = String::new();
     s.read_to_string(&mut out)?;
+    Ok(out)
+}
+
+/// The probe runs inside the daemon; print its log here as it grows, until it ends.
+fn follow_probe(cfg: &Config) -> Result<()> {
+    let mut shown = 0;
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let out = ask_text(cfg, "probe status")?;
+        let mut lines = out.lines();
+        let head = lines.next().unwrap_or_default();
+        let log: Vec<&str> = lines.collect();
+        for l in log.iter().skip(shown) {
+            println!("{l}");
+        }
+        shown = shown.max(log.len());
+        if !head.starts_with("probe running") {
+            return Ok(());
+        }
+    }
+}
+
+fn ask(cfg: &Config, line: &str) -> Result<()> {
+    let out = ask_text(cfg, line)?;
     print!("{out}");
     if out.starts_with("error:") {
         std::process::exit(1);

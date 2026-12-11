@@ -44,7 +44,4 @@ fn main() {
     println!("cargo:rustc-link-arg=-Wl,--wrap=__isoc23_strtol");
     println!("cargo:rustc-link-arg=-Wl,--wrap=__isoc23_sscanf");
     println!("cargo:rustc-link-arg=-Wl,--wrap=hypot");
-    // Suppress weak GLIBC_2.39 VERNEED emitted by GNU ld for Rust std's optional pidfd_spawnp/pidfd_getpid probes.
-    println!("cargo:rustc-link-arg=-Wl,--defsym=pidfd_spawnp=0");
-    println!("cargo:rustc-link-arg=-Wl,--defsym=pidfd_getpid=0");
 }

@@ -186,11 +186,8 @@ def probe_exits(
     return v4, v6, prefix_nets(v4, v6, v4_prefix, v6_prefix)
 
 
-def build_check_cmd(proxy: str, timeout_s: float) -> list[str]:
-    t = int(max(1, round(timeout_s)))
-    ask4 = f"curl -fsS --max-time {t} --proxy socks5h://{proxy} https://ipv4.am.i.mullvad.net/ip"
-    ask6 = f"curl -fsS --max-time {t} --proxy socks5h://{proxy} https://ipv6.am.i.mullvad.net/ip"
-    return ["sh", "-c", f'a=$({ask4}) && b=$({ask6}) && [ -n "$a" ] && [ -n "$b" ] && echo "$a $b"']
+# The daemon asks these itself, through the route's proxy (require_ipv6 decides whether IPv6 must answer).
+CHECK_URLS = ["https://ipv4.am.i.mullvad.net/ip", "https://ipv6.am.i.mullvad.net/ip"]
 
 
 def measure_rtt_ms(socks_name: str, socks_port: int, timeout_s: float = 2.5) -> float | None:
@@ -458,11 +455,10 @@ def main(argv: list[str] | None = None) -> None:
 
     for r, proxy, _, _, rtt in chosen:
         name = r["hostname"].replace("-wg-", "-")
-        check = build_check_cmd(proxy, ns.timeout)
         prov = r.get("provider") or "unknown"
         rtt_note = f", {rtt:.0f}ms" if rtt is not None else ""
         print(f'\n# {r.get("city_name", "")}, {r.get("country_name", "")} ({prov}{rtt_note})')
-        print(f'[[route]]\nid = "{name}"\nproxy = "socks5://{proxy}"\ncheck_cmd = {json.dumps(check)}')
+        print(f'[[route]]\nid = "{name}"\nproxy = "socks5://{proxy}"\ncheck_urls = {json.dumps(CHECK_URLS)}')
 
     if len(chosen) < ns.count:
         sys.exit(

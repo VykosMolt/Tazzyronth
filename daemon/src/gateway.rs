@@ -1084,7 +1084,7 @@ async fn dial_direct(target: &TargetAddr, enforce_public_unicast: bool) -> Resul
     Ok(stream)
 }
 
-async fn dial_via_proxy(proxy: &ParsedProxy, resolved: Option<SocketAddr>, target: &TargetAddr) -> Result<TcpStream> {
+pub(crate) async fn dial_via_proxy(proxy: &ParsedProxy, resolved: Option<SocketAddr>, target: &TargetAddr) -> Result<TcpStream> {
     let mut stream = match resolved {
         Some(addr) => timeout(CONNECT_TIMEOUT, TcpStream::connect(addr)).await.context("upstream proxy connect timeout")??,
         None => timeout(CONNECT_TIMEOUT, TcpStream::connect(proxy.host_port())).await.context("upstream proxy connect timeout")??,

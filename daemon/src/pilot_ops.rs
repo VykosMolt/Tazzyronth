@@ -562,7 +562,7 @@ fn is_worker_owned_by_automation(worker: &str) -> bool {
     if macro_busy {
         return true;
     }
-    try_with_worker(worker, |rt| rt.task.is_some() || rt.busy.try_lock().is_err()).unwrap_or(false)
+    try_with_worker(worker, |rt| rt.busy.try_lock().is_err()).unwrap_or(false)
 }
 
 fn resolve_worker_name(raw: &str) -> Result<String> {

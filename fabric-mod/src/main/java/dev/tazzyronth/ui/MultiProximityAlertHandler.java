@@ -12,7 +12,7 @@ import net.minecraft.sounds.SoundEvents;
 
 /**
  * Live in-game HUD toast, chat, and vanilla audio alert handler for Tazzyronth push events
- * ({@code proximity}, {@code task}, {@code login_prompt}, {@code verification_prompt}).
+ * ({@code proximity}, {@code login_prompt}, {@code verification_prompt}).
  */
 public final class MultiProximityAlertHandler {
    private static final AtomicBoolean INSTALLED = new AtomicBoolean(false);
@@ -76,24 +76,6 @@ public final class MultiProximityAlertHandler {
                   playUiSound(mc, false);
                } else if ("RECOVERED".equalsIgnoreCase(level)) {
                   TazzyToast.load("[Multi] " + title);
-               }
-            });
-         }
-         case "task" -> {
-            String level = str(data, "level");
-            String title = stripFormatting(str(data, "title"));
-            if (title.isEmpty()) {
-               return;
-            }
-            mc.execute(() -> {
-               if ("FOUND".equalsIgnoreCase(level)) {
-                  TazzyToast.load("[Multi FOUND] " + title);
-                  if (chatAlertsEnabled) {
-                     TazzyChat.sendPrefixed("§a[Multi FOUND] §f" + title);
-                  }
-                  playUiSound(mc, false);
-               } else if ("DONE".equalsIgnoreCase(level)) {
-                  TazzyToast.load("[Multi Task] " + title);
                }
             });
          }

@@ -360,12 +360,7 @@ async fn dispatch_op(op: &str, params: &Value, topics: &std::sync::Mutex<HashSet
         "multi_map_list" => Ok(crate::policy_ops::multi_map_list()),
         "multi_map_get" => crate::policy_ops::multi_map_get(params).map_err(|e| ("policy_error", format!("{e:#}"))),
         "multi_map_clear" => Ok(crate::policy_ops::multi_map_clear(params)),
-        // ---- Phase 6: Tazzyronth Automation Suite (Spawners, Tasks, Proximity, Economy) ----
-        "task_list" => Ok(crate::automation_ops::task_list()),
-        "task_upsert" => crate::automation_ops::task_upsert(params).map_err(|e| ("task_error", format!("{e:#}"))),
-        "task_delete" => crate::automation_ops::task_delete(params).map_err(|e| ("task_error", format!("{e:#}"))),
-        "task_start" => crate::automation_ops::task_start(params).map_err(|e| ("task_error", format!("{e:#}"))),
-        "task_stop" => crate::automation_ops::task_stop(params).map_err(|e| ("task_error", format!("{e:#}"))),
+        // ---- Phase 6: Tazzyronth Automation Suite (Spawners, Proximity, Economy) ----
         "farm_list" => Ok(crate::automation_ops::farm_list()),
         "farm_action" => crate::automation_ops::farm_action(params).await.map_err(|e| ("farm_error", format!("{e:#}"))),
         "farm_fixture" => crate::automation_ops::farm_fixture(params).map_err(|e| ("farm_error", format!("{e:#}"))),

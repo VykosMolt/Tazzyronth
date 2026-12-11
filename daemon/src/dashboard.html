@@ -469,14 +469,28 @@
     background: var(--bg3);
     color: var(--text);
   }
-  #ops-drawer[data-tab="farms"] .pane-routes,
-  #ops-drawer[data-tab="farms"] .pane-incidents,
-  #ops-drawer[data-tab="routes"] .pane-farms,
-  #ops-drawer[data-tab="routes"] .pane-incidents,
-  #ops-drawer[data-tab="incidents"] .pane-farms,
-  #ops-drawer[data-tab="incidents"] .pane-routes {
+  #ops-drawer:not([data-tab="farms"]) .pane-farms,
+  #ops-drawer:not([data-tab="routes"]) .pane-routes,
+  #ops-drawer:not([data-tab="relays"]) .pane-relays,
+  #ops-drawer:not([data-tab="incidents"]) .pane-incidents {
     display: none;
   }
+  #relay-text {
+    width: 100%;
+    min-height: 110px;
+    resize: vertical;
+    font: 12px var(--mono);
+    padding: 8px 10px;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--card-border);
+    border-radius: var(--r);
+  }
+  #relay-text:focus { border-color: var(--accent); outline: none; }
+  .drawer-scroll.pane-relays { padding: 10px 12px; max-height: 40rem; }
+  .pane-relays .acts { flex-wrap: wrap; align-items: center; margin: 8px 0; padding: 0; border: 0; }
+  .pane-relays label { font-size: 12px; color: var(--muted); }
+  .pane-relays pre { font: 11.5px var(--mono); white-space: pre-wrap; margin: 6px 0; max-height: 260px; overflow: auto; }
   #sys-drawer[data-tab="usage"] .pane-events,
   #sys-drawer[data-tab="events"] .pane-usage {
     display: none;
@@ -710,13 +724,6 @@
     border-color: rgba(var(--bad-rgb), 0.48);
   }
   .nearby .line { white-space: normal; }
-  .task {
-    padding: 7px 10px;
-    background: rgba(var(--info-rgb), 0.08);
-    border: 1px solid rgba(var(--info-rgb), 0.35);
-    border-radius: var(--r);
-    font-size: 12px;
-  }
   .acts {
     display: flex;
     flex-wrap: wrap;
@@ -848,6 +855,18 @@
   /* =========================================================
      10. COMMAND TOAST & FOOTER
      ========================================================= */
+  #route-dialog {
+    background: var(--card);
+    color: var(--text);
+    border: 1px solid var(--line2);
+    border-left: 2px solid var(--accent);
+    padding: 16px 18px;
+    max-width: min(560px, 92vw);
+  }
+  #route-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+  #route-dialog p { color: var(--muted); font-size: 12.5px; margin: 6px 0 12px; }
+  #route-dialog input { width: 100%; box-sizing: border-box; }
+  #route-dialog .acts { justify-content: flex-end; border: 0; padding: 12px 0 0; }
   #toast {
     position: fixed;
     right: 20px;
@@ -926,6 +945,7 @@
       <a href="#activity" class="nav-link">Activity</a>
       <a href="#ops-drawer" class="nav-link" id="nav-farms">Farms</a>
       <a href="#ops-drawer" class="nav-link" id="nav-routes">Routes</a>
+      <a href="#ops-drawer" class="nav-link" id="nav-relays">Relays</a>
       <a href="#sys-drawer" class="nav-link" id="nav-usage">Resources</a>
       <a href="#sys-drawer" class="nav-link" id="nav-events">Events</a>
     </div>
@@ -984,10 +1004,32 @@
         <div class="tab-bar">
           <button type="button" class="tab on" id="tab-farms">Farms <span class="count dim" id="farms-count">0</span></button>
           <button type="button" class="tab" id="tab-routes">Routes <span class="count dim" id="routes-count">0</span></button>
+          <button type="button" class="tab" id="tab-relays">Relays <span class="count dim" id="relays-count">0</span></button>
           <button type="button" class="tab" id="tab-incidents">Incidents <span class="count dim" id="incidents-count">0</span></button>
         </div>
         <div class="drawer-scroll pane-farms" id="farms"></div>
         <div class="drawer-scroll pane-routes" id="routes"></div>
+        <div class="drawer-scroll pane-relays">
+          <textarea id="relay-text" spellcheck="false" placeholder="One SOCKS5 relay per line: socks5://[user:pass@]host:port, host:port, or a Mullvad relay name such as se-sto-wg-001. Lists from TOML, Markdown tables or notes work as they are."></textarea>
+          <div class="acts">
+            <input type="file" id="relay-file" accept=".txt,.toml,.md,.csv,.list,text/plain" hidden>
+            <button type="button" class="ghost" id="relay-import">Import file…</button>
+            <button type="button" class="primary" id="relay-save">Save list</button>
+            <span class="dim" id="relay-saved"></span>
+          </div>
+          <div class="acts">
+            <select id="probe-worker" title="Account that tests the relays (paused or taken over)"></select>
+            <input id="probe-ping" placeholder="max ping ms" size="9">
+            <input id="probe-max" placeholder="max tests" size="7">
+            <label><input type="checkbox" id="probe-dry"> dry run</label>
+            <label><input type="checkbox" id="probe-all"> go on after a pass</label>
+            <label><input type="checkbox" id="probe-retest"> retest blocked</label>
+            <button type="button" class="primary" id="probe-run">Run probe</button>
+            <button type="button" class="danger" id="probe-stop">Stop</button>
+          </div>
+          <div id="probe-job"></div>
+          <div id="relay-table"></div>
+        </div>
         <div class="drawer-scroll pane-incidents" id="incidents"></div>
       </section>
 
@@ -1005,6 +1047,18 @@
 
 <footer>Tazzyronth · Local loopback swarm dashboard · Not affiliated with Mojang or Microsoft.</footer>
 <div id="toast"></div>
+<dialog id="route-dialog">
+  <form method="dialog">
+    <b id="route-title"></b>
+    <p>Pick a route or a relay from your list, or paste a proxy. Its exit IP is checked against every other account and this machine, pinned, and saved to the config; then the daemon restarts, so every account reconnects.</p>
+    <input id="route-to" list="route-options" spellcheck="false" placeholder="se-sto-wg-001, socks5://host:port or a route id">
+    <datalist id="route-options"></datalist>
+    <div class="acts">
+      <button value="cancel" class="ghost">Cancel</button>
+      <button value="go" class="primary">Switch</button>
+    </div>
+  </form>
+</dialog>
 <script>
 const TOKEN = "__TOKEN__";
 const INITIAL = __STATE__;
@@ -1148,7 +1202,7 @@ if (typeof document.addEventListener === "function") {
 function setOpsTab(tab) {
   const d = document.getElementById("ops-drawer");
   if (d && typeof d.setAttribute === "function") d.setAttribute("data-tab", tab);
-  [["farms", "tab-farms"], ["routes", "tab-routes"], ["incidents", "tab-incidents"]].forEach(([name, id]) => {
+  [["farms", "tab-farms"], ["routes", "tab-routes"], ["relays", "tab-relays"], ["incidents", "tab-incidents"]].forEach(([name, id]) => {
     const b = document.getElementById(id);
     if (b) b.className = "tab" + (name === tab ? " on" : "");
   });
@@ -1164,10 +1218,76 @@ function setSysTab(tab) {
 document.getElementById("tab-farms").onclick = () => setOpsTab("farms");
 document.getElementById("tab-routes").onclick = () => setOpsTab("routes");
 document.getElementById("tab-incidents").onclick = () => setOpsTab("incidents");
+document.getElementById("tab-relays").onclick = () => { setOpsTab("relays"); loadRelays(); };
+
+// The relay list lives in relays.txt beside the database: loaded when the tab opens, never overwritten by a refresh.
+const relayText = document.getElementById("relay-text");
+let relayDirty = false, probeNamesShown = "";
+async function loadRelays() {
+  if (relayDirty) return;
+  const r = await fetch("/api/relays", { headers: { "X-Tazzyronth-Token": TOKEN } });
+  if (r.ok) relayText.value = await r.text();
+}
+async function saveRelays() {
+  const r = await fetch("/api/relays", { method: "POST", headers: { "X-Tazzyronth-Token": TOKEN }, body: relayText.value });
+  document.getElementById("relay-saved").textContent = await r.text();
+  if (r.ok) relayDirty = false;
+  refresh();
+}
+relayText.oninput = () => { relayDirty = true; document.getElementById("relay-saved").textContent = "not saved"; };
+document.getElementById("relay-save").onclick = saveRelays;
+document.getElementById("relay-import").onclick = () => document.getElementById("relay-file").click();
+document.getElementById("relay-file").onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  // Added to what is in the box, so several files can be combined; saved at once.
+  const text = await f.text();
+  relayText.value = (relayText.value.trim() ? relayText.value.replace(/\s*$/, "\n") : "") + text;
+  e.target.value = "";
+  await saveRelays();
+};
+document.getElementById("probe-run").onclick = () => {
+  const w = document.getElementById("probe-worker").value;
+  if (!w) return;
+  const v = id => document.getElementById(id);
+  let cmd = "probe run " + w;
+  if (v("probe-ping").value.trim()) cmd += " --max-ping " + v("probe-ping").value.trim();
+  if (v("probe-max").value.trim()) cmd += " -n " + v("probe-max").value.trim();
+  if (v("probe-dry").checked) cmd += " --dry-run";
+  if (v("probe-all").checked) cmd += " --all";
+  if (v("probe-retest").checked) cmd += " --retest";
+  if (v("probe-dry").checked || confirm("Probe with " + w + "?\nIt joins the server through each relay in turn, in a separate test daemon. If " + w + " is online it is paused for the probe and resumed after.")) run(cmd);
+};
+document.getElementById("probe-stop").onclick = () => run("probe stop");
 document.getElementById("tab-usage").onclick = () => setSysTab("usage");
 document.getElementById("tab-events").onclick = () => setSysTab("events");
 document.getElementById("nav-farms").onclick = () => setOpsTab("farms");
 document.getElementById("nav-routes").onclick = () => setOpsTab("routes");
+document.getElementById("nav-relays").onclick = () => { setOpsTab("relays"); loadRelays(); };
+function testRelays(worker) {
+  setOpsTab("relays");
+  loadRelays();
+  document.getElementById("probe-worker").value = worker;
+  document.getElementById("ops-drawer").scrollIntoView();
+}
+// Change IP: the choices are routes nobody uses and the relays in the list, best results first.
+const routeDialog = document.getElementById("route-dialog");
+function changeRoute(w) {
+  // Routes set-route would refuse are left out: another account's, a Prism client's, one managed by the mod, one with no exit seen yet.
+  const s = last, used = new Set([...s.workers.map(x => x.route), ...s.clients.filter(x => x.player.toLowerCase() !== w.player.toLowerCase()).map(x => x.route)]);
+  const order = r => ({ pass: 0, unknown: 1 })[r.last && r.last.verdict] ?? (r.last ? 3 : 2);
+  const opt = (value, label) => { const o = el("option", "", label); o.value = value; return o; };
+  document.getElementById("route-options").replaceChildren(
+    ...s.routes.filter(r => !used.has(r.id) && !r.managed && r.pinned).map(r => opt(r.id, "route in the config · " + (r.pinned || "not pinned yet"))),
+    ...s.probe.relays.slice().sort((a, b) => order(a) - order(b)).map(r => opt(r.id, (r.last ? r.last.result + " · " + (r.last.exit || "") : "untested") + (r.label ? " · " + r.label : ""))));
+  document.getElementById("route-title").textContent = "Change IP of " + w.id + " (now " + w.route + ")";
+  document.getElementById("route-to").value = "";
+  routeDialog.onclose = () => {
+    const to = document.getElementById("route-to").value.trim();
+    if (routeDialog.returnValue === "go" && to) run("set-route " + w.id + " " + to);
+  };
+  routeDialog.showModal();
+}
 document.getElementById("nav-usage").onclick = () => setSysTab("usage");
 document.getElementById("nav-events").onclick = () => setSysTab("events");
 
@@ -1332,7 +1452,7 @@ function button(label, command, confirmText, cls = "") {
   b.onclick = () => { if (!confirmText || confirm(confirmText)) run(command); };
   return b;
 }
-const levelClass = l => ({ CRITICAL: "bad", WARNING: "warn", HEALTH: "warn", RECOVERED: "ok", FOUND: "ok" })[l] || "muted";
+const levelClass = l => ({ CRITICAL: "bad", WARNING: "warn", HEALTH: "warn", RECOVERED: "ok" })[l] || "muted";
 let liveTimers = [];
 function dueText(dueAt, now, prefix) {
   const left = dueAt - now;
@@ -1390,9 +1510,9 @@ function render(s) {
   const cmd = c => el("code", "mono", c);
   document.getElementById("steps").replaceChildren(el("p", "", "No static workers are configured yet. Manage accounts and fleets directly from the in-game Tazzyronth Fabric mod, or configure persistent 24/7 workers in config.toml:"), el("ol", "",
     el("li", "", "Server: use the Change button at the top (currently " + m.server + ")."),
-    el("li", "", "Accounts & Routes: add [[route]] entries (direct, socks5://, or http://) in config.toml, then sign in with ", cmd(m.exe + " add-account <id> <email> <route>"), ", import from Prism Launcher with ", cmd(m.exe + " import-prism --all"), ", or import from Modrinth App with ", cmd(m.exe + " import-modrinth --all"), "."),
+    el("li", "", "Accounts & Routes: add [[route]] entries (direct or socks5://) in config.toml, then sign in with ", cmd(m.exe + " add-account <id> <email> <route>"), ", import from Prism Launcher with ", cmd(m.exe + " import-prism --all"), ", or import from Modrinth App with ", cmd(m.exe + " import-modrinth --all"), "."),
     el("li", "", "Restart daemon (under Resources) so the new workers start."),
-    el("li", "", "Automation: add [[farm]] or [[task]] blocks to config.toml (see config.example.toml), restart, then Inspect and Approve menus here.")));
+    el("li", "", "Automation: add [[farm]] blocks to config.toml (see config.example.toml), restart, then Inspect and Approve menus here.")));
 
   const q = (document.getElementById("filter").value || "").trim().toLowerCase();
   const pick = s.workers.filter(w => !q || [w.id, w.player, w.route, ...w.farms].join(" ").toLowerCase().includes(q));
@@ -1420,10 +1540,6 @@ function render(s) {
       w.players.forEach(p => sight.append(el("div", "line", el("span", "chip " + levelClass(p.level), p.level), " " + p.name + " · " + fix(p.distance) + " blocks (" + fix(p.across) + " across, " + p.height + ")" +
         (typeof p.closing !== "number" ? "" : " · closing " + (p.closing >= 0 ? "+" : "") + p.closing.toFixed(1) + "/s"))));
     }
-    // A running task goes above what the worker sees; players are still tracked during it.
-    const taskLine = w.task ? el("div", "line", el("span", "chip info", "task " + w.task.id), " round " + w.task.round +
-      (w.task.command ? " · /" + w.task.command : " · starting") + " · " + span(w.task.running_secs * 1000) +
-      (w.task.player_alerts ? "" : " · player alerts held")) : null;
     const manual = w.mode === "MANUAL_RESERVED";
     const acts = el("div", "acts");
     if (w.connected) {
@@ -1433,43 +1549,37 @@ function render(s) {
         if (text && text.trim() && text.trim() !== "/") run("exec " + w.id + " " + text.trim());
       };
       acts.append(execBtn);
-      if (w.task) acts.append(button("Stop task", "task " + w.id + " stop", "Stop task " + w.task.id + " on " + w.id + "?", "danger"));
-      else if (s.tasks.length && w.mode === "active" && !w.farms.length) {
-        // A task moves the worker, so workers with farms are not offered one (the daemon refuses it too).
-        const pickTask = el("select", "");
-        s.tasks.forEach(t => {
-          const o = el("option", "", t.id);
-          o.value = t.id;
-          o.title = t.commands.map(c => "/" + c).join(", ") + (t.until.length ? " until " + t.until.join(" or ") : "");
-          pickTask.append(o);
-        });
-        const go = el("button", "primary", "Run task");
-        go.onclick = () => {
-          const t = s.tasks.find(x => x.id === pickTask.value);
-          if (t && confirm("Run task " + t.id + " on " + w.id + "?\n" + t.commands.map(c => "/" + c).join(", ") + (t.until.length ? "\nuntil " + t.until.join(" or ") + " is found" : "") + "\nPlayer alerts are off for " + w.id + " while it runs."))
-            run("task " + w.id + " " + t.id);
-        };
-        acts.append(pickTask, go);
-      }
     }
     if (manual) acts.append(button("Release", "release " + w.id), button("Force release", "release " + w.id + " --force", "Reconnect " + w.id + " even if your own client may still be online?", "danger"));
     else acts.append(w.mode === "paused" ? button("Resume", "resume " + w.id) : button("Pause", "pause " + w.id, "", "ghost"),
       button("Take over", "takeover " + w.id, "Disconnect " + w.id + " and launch your own client for it?", "danger"));
     if (w.crash_loop) acts.append(button("Resume", "resume " + w.id));
     if (w.mode === "active" && !w.crash_loop) acts.append(button("Restart", "restart " + w.id, "Drop " + w.id + "'s connection and join again?", "ghost"));
+    if (w.unpinned !== undefined) {
+      const ip = el("button", "ghost", "Change IP…");
+      ip.onclick = () => changeRoute(w);
+      const test = el("button", "ghost", "Test relays…");
+      test.onclick = () => testRelays(w.id);
+      acts.append(ip, test);
+    }
     const modeCell = el("span", "chip " + (manual ? "info" : w.mode === "paused" ? "warn" : "ok"), manual ? "manual" : w.mode);
     const t = manual && w.takeover;
     const alarm = rank(w) < 2 || w.players.some(p => p.level === "CRITICAL" || p.level === "WARNING") || w.crash_loop || !w.route_ok;
     const kv = (label, v) => [el("span", "k", label), el("span", "", v)];
+    // How a manual (Prism) game of this account leaves. The worker itself always uses the pinned address.
+    const pinIp = (s.routes.find(r => r.id === w.route) || {}).pinned || "not seen yet";
+    const manualPlay = w.unpinned === undefined ? null : w.pin_fixed ? el("span", "muted", "this machine's network (route allows any IP)")
+      : w.unpinned ? el("span", "", el("span", "chip warn", "unpinned"), " this machine's IP ", button("Pin", "pin " + w.id, "", "ghost"))
+      : el("span", "", el("span", "chip ok", "pinned"), " ", el("span", "mono", pinIp), " ",
+          button("Unpin", "unpin " + w.id, "Unpin " + w.player + "?\nIts manual game will leave from this machine's own IP. A pinned game running now is closed at once. Release pins it again.", "danger"));
     return el("div", "card" + (alarm ? " alarm" : w.connected ? "" : " off"),
       el("div", "card-head", el("div", "", el("div", "name", w.id), el("div", "sub", w.player && w.player !== w.id ? w.player : "")), modeCell),
       el("div", "card-body",
         el("div", "card-metrics", el("div", "balance", w.balance_text || "–"), el("div", "", statusCell)),
         el("div", "kvs", ...kv("Route", el("span", w.route_ok ? "" : "bad", w.route)),
-          ...(t ? kv("Your client", el("span", "mono", t.allow_any_client_ip ? "This machine's network" : "from " + (t.route || "?") + " · " + (t.egress ? "IP " + t.egress : "IP not seen yet"))) : []), ...kv("Next sell", nextSell), ...kv("Farms", w.farms.join(", ") || "–"),
+          ...(t ? kv("Your client", el("span", "mono", t.allow_any_client_ip || w.unpinned ? "This machine's network" : "from " + (t.route || "?") + " · " + (t.egress ? "IP " + t.egress : "IP not seen yet"))) : []), ...(manualPlay ? kv("Manual play", manualPlay) : []), ...kv("Next sell", nextSell), ...kv("Farms", w.farms.join(", ") || "–"),
           ...kv("Last cmd", w.last_command ? el("span", "mono", w.last_command.text + " · " + span(w.last_command.ago_secs * 1000) + " ago") : el("span", "muted", "none")),
           ...kv("Probes", w.probes.length ? el("span", "warn", w.probes.join(", ")) : el("span", "muted", "none"))),
-        ...(taskLine ? [el("div", "task", taskLine)] : []),
         el("div", "nearby" + (w.players.length ? " alarm" : ""), sight)),
       acts);
   });
@@ -1510,8 +1620,9 @@ function render(s) {
       el("span", "muted", f.reason ? (f.retries ? f.retries + (f.retries === 1 ? " failure: " : " failures: ") : "") + f.reason : ""), acts];
   }), "no farms configured", [6]));
 
-  document.getElementById("incidents").replaceChildren(table(["Level", "Open", "What", "Key"], s.incidents.map(i =>
-    [el("span", "chip " + levelClass(i.level), i.level), el("span", "mono", span(i.age_ms)), i.detail, el("span", "mono muted", i.key)]), "no open incidents", [2]));
+  document.getElementById("incidents").replaceChildren(table(["Level", "Open", "What", "Key", ""], s.incidents.map(i =>
+    [el("span", "chip " + levelClass(i.level), i.level), el("span", "mono", span(i.age_ms)), i.detail, el("span", "mono muted", i.key),
+      button("Close", "close " + i.key, "Close this incident?\n" + i.detail + "\nThis only clears the notice. A problem that is still going on stays visible where it is (a failed route stays FAILED); the incident opens again the next time it starts.", "ghost")]), "no open incidents", [2]));
 
   document.getElementById("routes").replaceChildren(table(["Route", "State", "Via", "Seen", "Pinned", ""], s.routes.map(r => {
     const acts = el("td");
@@ -1519,6 +1630,42 @@ function render(s) {
     const state = el("span", "", el("span", "chip " + (r.state === "ok" ? "ok" : r.state === "FAILED" ? "bad" : "muted"), r.state), r.problem ? " " + r.problem : "");
     return [el("b", "", r.id), state, el("span", "mono", r.via), el("span", "mono", r.egress || "–"), el("span", "mono", r.pinned || "–"), acts];
   }), "no routes configured", [1]));
+  if (s.clients.length) document.getElementById("routes").append(el("h3", "", "Prism clients"), table(["Player", "Route", "Manual play", ""], s.clients.map(x => {
+    const pinIp = (s.routes.find(r => r.id === x.route) || {}).pinned || "not seen yet";
+    const play = x.pin_fixed ? el("span", "muted", "this machine's network") : x.unpinned ? el("span", "chip warn", "unpinned") : el("span", "", el("span", "chip ok", "pinned"), " ", el("span", "mono", pinIp));
+    const acts = el("td");
+    if (!x.pin_fixed) acts.append(x.unpinned ? button("Pin", "pin " + x.player, "", "ghost")
+      : button("Unpin", "unpin " + x.player, "Unpin " + x.player + "?\nIts game will leave from this machine's own IP. A pinned game running now is closed at once.", "danger"));
+    return [el("b", "", x.player), el("span", "mono", x.route), play, acts];
+  }), ""));
+
+  const pr = s.probe;
+  setCount("relays-count", pr.relays.length, pr.relays.length ? "" : "dim");
+  const probePick = document.getElementById("probe-worker");
+  const probeNames = s.workers.filter(w => w.unpinned !== undefined).map(w => w.id);
+  if (probeNamesShown !== probeNames.join()) {
+    const keep = probePick.value;
+    probePick.replaceChildren(...probeNames.map(n => { const o = el("option", "", n); o.value = n; return o; }));
+    if (probeNames.includes(keep)) probePick.value = keep;
+    probeNamesShown = probeNames.join();
+  }
+  const probeJob = pr.job;
+  document.getElementById("probe-stop").disabled = !(probeJob && probeJob.running);
+  document.getElementById("probe-run").disabled = !!(probeJob && probeJob.running);
+  document.getElementById("probe-job").replaceChildren(...(probeJob ? [
+    el("div", "", el("span", "chip " + (probeJob.running ? "info" : "muted"), probeJob.running ? "running" : "finished"), " probe with " + probeJob.worker),
+    el("pre", "", probeJob.log.join("\n")),
+    ...probeJob.passes.map(p => {
+      const use = button("Use for " + probeJob.worker, "set-route " + probeJob.worker + " " + p.id,
+        "Move " + probeJob.worker + " to " + p.id + "?\nIts exit is pinned and saved to the config, then the daemon restarts (every account reconnects).", "primary");
+      return el("div", "", el("b", "", p.id + " passed"), " ", use);
+    })] : []));
+  document.getElementById("relay-table").replaceChildren(table(["Relay", "Via", "Label", "Last result"], pr.relays.map(r => {
+    const l = r.last;
+    const last = !l ? el("span", "muted", "untested")
+      : el("span", "", el("span", "chip " + (l.verdict === "pass" ? "ok" : l.verdict === "blocked" ? "bad" : "warn"), l.result), " " + l.ms + " ms · " + (l.exit || "") + " · " + l.worker + " · " + new Date(l.at_ms).toLocaleString() + (l.detail ? " · " + l.detail : ""));
+    return [el("b", "", r.id), el("span", "mono", r.via), r.label, last];
+  }), "no relays yet: paste a list above or import a file", [3]));
 
   document.getElementById("log").replaceChildren(table(["Time", "Worker", "Event"], s.events.map(e => {
     const level = e.type === "Alert" ? e.text.split(":")[0] : e.type === "Error" ? "CRITICAL" : "";

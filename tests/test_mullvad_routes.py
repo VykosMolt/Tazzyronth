@@ -7,7 +7,7 @@ import pathlib
 import tempfile
 import unittest
 
-MOD_PATH = pathlib.Path(__file__).resolve().parent.parent / "deploy" / "mullvad-routes.py"
+MOD_PATH = pathlib.Path(__file__).resolve().parent.parent / "contrib" / "mullvad" / "mullvad-routes.py"
 spec = importlib.util.spec_from_file_location("mullvad_routes", MOD_PATH)
 mr = importlib.util.module_from_spec(spec)
 assert spec.loader is not None

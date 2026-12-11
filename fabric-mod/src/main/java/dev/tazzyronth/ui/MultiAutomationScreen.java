@@ -14,7 +14,6 @@ import dev.tazzyronth.ui.toolkit.widgets.OverlayActionButton;
 import dev.tazzyronth.ipc.MultiDaemonManager;
 import dev.tazzyronth.ipc.MultiIpcEvent;
 import dev.tazzyronth.ui.toolkit.core.UiVirtualScale;
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.time.Instant;
@@ -35,10 +34,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.util.Util;
 
 /**
- * Unified 4-tab Tazzyronth Automation Suite inside Tazzyronth:
+ * Unified 3-tab Tazzyronth Automation Suite inside Tazzyronth:
  * <ol>
  *   <li>Spawners / Farms: status, Collect Now / +5m, Inspect, Redacted Fixture viewer, Approve / Reset</li>
- *   <li>Tasks: SQLite + TOML task editor, Start/Stop on any online bot</li>
  *   <li>Proximity Radar: live per-bot sightings, threat levels, open incidents, HUD/Sound toggles &amp; Test Alert</li>
  *   <li>Economy &amp; Activity: fleet balances + searchable, categorized, paginated activity log</li>
  * </ol>
@@ -46,7 +44,7 @@ import net.minecraft.util.Util;
 public class MultiAutomationScreen extends MultiScaledScreen {
    private static final UiPanelRenderer THEME = new UiPanelRenderer();
    private static final int MAX_PANEL_WIDTH = 660;
-   private static final String[] TABS = {"Farms", "Tasks", "Proximity", "Economy"};
+   private static final String[] TABS = {"Farms", "Proximity", "Economy"};
    private static final String[] ACT_CATS = {"all", "money", "spawners", "payments", "commands"};
    private static final DateTimeFormatter CLOCK_FMT = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
 
@@ -65,27 +63,12 @@ public class MultiAutomationScreen extends MultiScaledScreen {
    private String fixtureTitle = "";
    private List<String> fixtureLines = List.of();
 
-   // Tab 1: Tasks
-   private List<JsonObject> tasks = List.of();
-   private List<JsonObject> activeTasks = List.of();
-   private List<String> onlineBots = List.of();
-   private int selectedBotIdx;
-   private int selectedTaskIdx;
-   private boolean taskFormAutoLoaded;
-   private String taskOrder = "in-turn";
-   private boolean taskPlayerAlerts;
-   private EditBox taskIdField;
-   private EditBox taskCmdsField;
-   private EditBox taskTimingField;
-   private EditBox taskEntitiesField;
-   private EditBox taskChatField;
-
-   // Tab 2: Proximity
+   // Tab 1: Proximity
    private List<JsonObject> proxBots = List.of();
    private List<JsonObject> incidents = List.of();
    private String proxThresholds = "";
 
-   // Tab 3: Economy & Activity
+   // Tab 2: Economy & Activity
    private String totalBalanceText = "-";
    private List<JsonObject> accountBalances = List.of();
    private String actCategory = "all";
@@ -112,25 +95,9 @@ public class MultiAutomationScreen extends MultiScaledScreen {
       this.busy = false;
       MultiProximityAlertHandler.install();
       MultiDaemonManager.getInstance().addEventListener(this.eventListener);
-      String prevTaskId = this.taskIdField != null ? this.taskIdField.getValue() : "";
-      String prevTaskCmds = this.taskCmdsField != null ? this.taskCmdsField.getValue() : "";
-      String prevTaskTiming = this.taskTimingField != null ? this.taskTimingField.getValue() : "20,6,0";
-      String prevTaskEnts = this.taskEntitiesField != null ? this.taskEntitiesField.getValue() : "";
-      String prevTaskChat = this.taskChatField != null ? this.taskChatField.getValue() : "";
       String prevSearch = this.actSearchField != null ? this.actSearchField.getValue() : "";
 
-      this.taskIdField = this.createField("Task ID (e.g. find-allay)");
-      this.taskCmdsField = this.createField("Commands (; sep, e.g. rtp east; rtp west)");
-      this.taskTimingField = this.createField("round,settle,maxRounds (20,6,0)");
-      this.taskEntitiesField = this.createField("Until entities (e.g. allay, zombie)");
-      this.taskChatField = this.createField("Until chat substrings (; sep)");
       this.actSearchField = this.createField("Search activity log...");
-
-      this.taskIdField.setValue(prevTaskId);
-      this.taskCmdsField.setValue(prevTaskCmds);
-      this.taskTimingField.setValue(prevTaskTiming.isEmpty() ? "20,6,0" : prevTaskTiming);
-      this.taskEntitiesField.setValue(prevTaskEnts);
-      this.taskChatField.setValue(prevTaskChat);
       this.actSearchField.setValue(prevSearch);
 
       this.rebuildLayout();
@@ -165,7 +132,7 @@ public class MultiAutomationScreen extends MultiScaledScreen {
          return;
       }
       String topic = ev.topic();
-      if ("proximity".equals(topic) || "task".equals(topic) || "money".equals(topic) || "state_changed".equals(topic)) {
+      if ("proximity".equals(topic) || "money".equals(topic) || "state_changed".equals(topic)) {
          this.minecraft.execute(() -> {
             if (!this.closed && !this.busy) {
                this.refreshTabAsync(true);
@@ -224,40 +191,6 @@ public class MultiAutomationScreen extends MultiScaledScreen {
                   this.rebuildLayout();
                });
             } else if (tab == 1) {
-               JsonObject tl = mgr.taskList();
-               JsonObject roster = mgr.multiRoster();
-               List<JsonObject> tList = parseObjects(tl, "tasks");
-               List<JsonObject> aList = parseObjects(tl, "active");
-               List<String> bots = new ArrayList<>();
-               for (JsonObject b : parseObjects(roster, "bots")) {
-                  if (bool(b, "connected", false)) {
-                     bots.add(str(b, "id"));
-                  }
-               }
-               this.runOnClient(() -> {
-                  if (this.closed || this.refreshGen.get() != gen) {
-                     return;
-                  }
-                  this.tasks = tList;
-                  this.activeTasks = aList;
-                  this.onlineBots = bots;
-                  if (this.selectedBotIdx >= this.onlineBots.size()) {
-                     this.selectedBotIdx = 0;
-                  }
-                  if (this.selectedTaskIdx >= this.tasks.size()) {
-                     this.selectedTaskIdx = 0;
-                  }
-                  if (!silent && !this.taskFormAutoLoaded && !this.tasks.isEmpty() && this.taskIdField != null && this.taskIdField.getValue().trim().isEmpty()) {
-                     this.taskFormAutoLoaded = true;
-                     this.loadTaskIntoForm(this.tasks.get(this.selectedTaskIdx));
-                  }
-                  if (!silent) {
-                     this.status = tList.size() + " task(s), " + aList.size() + " active";
-                     this.statusColor = GuiColorPalette.close;
-                  }
-                  this.rebuildLayout();
-               });
-            } else if (tab == 2) {
                JsonObject snap = mgr.proximitySnapshot();
                List<JsonObject> pb = parseObjects(snap, "bots");
                List<JsonObject> inc = parseObjects(snap, "incidents");
@@ -416,150 +349,6 @@ public class MultiAutomationScreen extends MultiScaledScreen {
       }, Util.ioPool());
    }
 
-   private void saveTaskAsync() {
-      String id = this.taskIdField.getValue().trim();
-      if (id.isEmpty()) {
-         this.status = "Enter a Task ID";
-         this.statusColor = GuiColorPalette.poll;
-         return;
-      }
-      JsonObject spec = new JsonObject();
-      spec.addProperty("id", id);
-      spec.add("commands", splitSemi(this.taskCmdsField.getValue()));
-      spec.addProperty("order", this.taskOrder);
-      String[] timing = this.taskTimingField.getValue().split(",");
-      spec.addProperty("round_secs", timing.length > 0 ? parseDouble(timing[0], 20.0) : 20.0);
-      spec.addProperty("settle_secs", timing.length > 1 ? parseDouble(timing[1], 6.0) : 6.0);
-      spec.addProperty("max_rounds", timing.length > 2 ? parseLong(timing[2], 0L) : 0L);
-      spec.add("until_entities", splitCsv(this.taskEntitiesField.getValue()));
-      spec.add("until_chat", splitSemi(this.taskChatField.getValue()));
-      spec.addProperty("player_alerts", this.taskPlayerAlerts);
-
-      this.beginBusy();
-      this.status = "Saving task " + id + "...";
-      this.statusColor = -7429889;
-      CompletableFuture.runAsync(() -> {
-         try {
-            MultiDaemonManager mgr = MultiDaemonManager.getInstance();
-            mgr.ensureConnected();
-            mgr.taskUpsert(spec);
-            this.runOnClient(() -> {
-               this.status = "Saved task '" + id + "'";
-               this.statusColor = GuiColorPalette.open;
-               if (!this.closed) {
-                  this.refreshTabAsync(true);
-               }
-            });
-         } catch (Throwable t) {
-            String err = t.getMessage() != null ? t.getMessage() : t.toString();
-            this.runOnClient(() -> {
-               this.status = err;
-               this.statusColor = GuiColorPalette.poll;
-            });
-         } finally {
-            this.runOnClient(this::endBusy);
-         }
-      }, Util.ioPool());
-   }
-
-   private void loadTaskIntoForm(JsonObject t) {
-      this.taskIdField.setValue(str(t, "id"));
-      this.taskCmdsField.setValue(joinArray(t, "commands", "; "));
-      this.taskOrder = strDef(t, "order", "in-turn");
-      this.taskTimingField.setValue(numStr(t, "round_secs") + "," + numStr(t, "settle_secs") + "," + numStr(t, "max_rounds"));
-      this.taskEntitiesField.setValue(joinArray(t, "until_entities", ", "));
-      this.taskChatField.setValue(joinArray(t, "until_chat", "; "));
-      this.taskPlayerAlerts = bool(t, "player_alerts", false);
-   }
-
-   private void startSelectedTask() {
-      if (this.onlineBots.isEmpty() || this.tasks.isEmpty()) {
-         this.status = "Need an online bot and a saved task";
-         this.statusColor = GuiColorPalette.poll;
-         return;
-      }
-      String worker = this.onlineBots.get(this.selectedBotIdx);
-      String taskId = str(this.tasks.get(this.selectedTaskIdx), "id");
-      CompletableFuture.runAsync(() -> {
-         try {
-            MultiDaemonManager mgr = MultiDaemonManager.getInstance();
-            mgr.ensureConnected();
-            JsonObject res = mgr.taskStart(worker, taskId);
-            String msg = strDef(res, "message", "Started " + taskId + " on " + worker);
-            this.runOnClient(() -> {
-               this.status = msg;
-               this.statusColor = GuiColorPalette.open;
-               if (!this.closed && !this.busy) {
-                  this.refreshTabAsync(true);
-               }
-            });
-         } catch (Throwable t) {
-            String err = t.getMessage() != null ? t.getMessage() : t.toString();
-            this.runOnClient(() -> {
-               this.status = err;
-               this.statusColor = GuiColorPalette.poll;
-            });
-         }
-      }, Util.ioPool());
-   }
-
-   private void stopBotTask(String worker) {
-      CompletableFuture.runAsync(() -> {
-         try {
-            MultiDaemonManager mgr = MultiDaemonManager.getInstance();
-            mgr.ensureConnected();
-            JsonObject res = mgr.taskStop(worker);
-            String msg = strDef(res, "message", "Stopped task on " + worker);
-            this.runOnClient(() -> {
-               this.status = msg;
-               this.statusColor = GuiColorPalette.open;
-               if (!this.closed && !this.busy) {
-                  this.refreshTabAsync(true);
-               }
-            });
-         } catch (Throwable t) {
-            String err = t.getMessage() != null ? t.getMessage() : t.toString();
-            this.runOnClient(() -> {
-               this.status = err;
-               this.statusColor = GuiColorPalette.poll;
-            });
-         }
-      }, Util.ioPool());
-   }
-
-   private void deleteSelectedTask() {
-      if (this.tasks.isEmpty()) {
-         return;
-      }
-      JsonObject t = this.tasks.get(this.selectedTaskIdx);
-      if (!bool(t, "managed", false)) {
-         this.status = "TOML config.toml tasks are read-only here";
-         this.statusColor = GuiColorPalette.poll;
-         return;
-      }
-      String id = str(t, "id");
-      CompletableFuture.runAsync(() -> {
-         try {
-            MultiDaemonManager mgr = MultiDaemonManager.getInstance();
-            mgr.ensureConnected();
-            mgr.taskDelete(id);
-            this.runOnClient(() -> {
-               this.status = "Deleted task " + id;
-               this.statusColor = GuiColorPalette.open;
-               if (!this.closed && !this.busy) {
-                  this.refreshTabAsync(true);
-               }
-            });
-         } catch (Throwable t1) {
-            String err = t1.getMessage() != null ? t1.getMessage() : t1.toString();
-            this.runOnClient(() -> {
-               this.status = err;
-               this.statusColor = GuiColorPalette.poll;
-            });
-         }
-      }, Util.ioPool());
-   }
-
    private void sendTestAlert() {
       CompletableFuture.runAsync(() -> {
          try {
@@ -582,21 +371,10 @@ public class MultiAutomationScreen extends MultiScaledScreen {
 
    private void rebuildLayout() {
       this.buttons.clear();
-      if (this.taskIdField == null) {
+      if (this.actSearchField == null) {
          return;
       }
-      boolean isTasks = this.activeTab == 1;
-      boolean isEcon = this.activeTab == 3;
-      for (EditBox f : new EditBox[]{this.taskIdField, this.taskCmdsField, this.taskTimingField, this.taskEntitiesField, this.taskChatField}) {
-         f.visible = isTasks;
-         f.active = isTasks;
-         if (!isTasks && f.isFocused()) {
-            f.setFocused(false);
-            if (this.getFocused() == f) {
-               this.setFocused(null);
-            }
-         }
-      }
+      boolean isEcon = this.activeTab == 2;
       this.actSearchField.visible = isEcon;
       this.actSearchField.active = isEcon;
       if (!isEcon && this.actSearchField.isFocused()) {
@@ -614,7 +392,7 @@ public class MultiAutomationScreen extends MultiScaledScreen {
       int ix = px + 6;
       int iw = pw - 12;
 
-      // Top header: Back, 4 Tab buttons, Refresh
+      // Top header: Back, 3 Tab buttons, Refresh
       int backW = this.buttonWidth("Back");
       int refW = this.buttonWidth("Refresh");
       this.buttons.add(OverlayActionButton.create(ix, py + 6, backW, ctl, Component.literal("Back"), b -> this.onClose()).setTone(OverlayActionButton.ButtonTone.SECONDARY));
@@ -665,78 +443,6 @@ public class MultiAutomationScreen extends MultiScaledScreen {
             y += rowStep;
          }
       } else if (this.activeTab == 1) {
-         // Left: Task Editor | Right: Saved Tasks & Active Runners
-         int leftW = (iw - 6) * 52 / 100;
-         int rx = ix + leftW + 6;
-         int rw = iw - leftW - 6;
-         int y = bt + 18;
-         int half = (leftW - gap) / 2;
-
-         this.taskIdField.setX(ix);
-         this.taskIdField.setY(y);
-         this.taskIdField.setSize(half, ctl);
-         this.buttons.add(OverlayActionButton.create(ix + half + gap, y, leftW - half - gap, ctl, Component.literal("Order: " + this.taskOrder), b -> {
-            this.taskOrder = "random".equals(this.taskOrder) ? "in-turn" : "random";
-            this.rebuildLayout();
-         }).setTone(OverlayActionButton.ButtonTone.SECONDARY));
-         y += ctl + gap;
-
-         this.taskCmdsField.setX(ix);
-         this.taskCmdsField.setY(y);
-         this.taskCmdsField.setSize(leftW, ctl);
-         y += ctl + gap;
-
-         this.taskTimingField.setX(ix);
-         this.taskTimingField.setY(y);
-         this.taskTimingField.setSize(half, ctl);
-         this.buttons.add(OverlayActionButton.create(ix + half + gap, y, leftW - half - gap, ctl, Component.literal("Player Alerts: " + (this.taskPlayerAlerts ? "ON" : "OFF")), b -> {
-            this.taskPlayerAlerts = !this.taskPlayerAlerts;
-            this.rebuildLayout();
-         }).setTone(this.taskPlayerAlerts ? OverlayActionButton.ButtonTone.SUCCESS : OverlayActionButton.ButtonTone.SECONDARY));
-         y += ctl + gap;
-
-         this.taskEntitiesField.setX(ix);
-         this.taskEntitiesField.setY(y);
-         this.taskEntitiesField.setSize(leftW, ctl);
-         y += ctl + gap;
-
-         this.taskChatField.setX(ix);
-         this.taskChatField.setY(y);
-         this.taskChatField.setSize(leftW, ctl);
-         y += ctl + gap + 3;
-
-         this.buttons.add(OverlayActionButton.create(ix, y, half, ctl, Component.literal("Save Task"), b -> this.saveTaskAsync()).setTone(OverlayActionButton.ButtonTone.PRIMARY));
-         this.buttons.add(OverlayActionButton.create(ix + half + gap, y, leftW - half - gap, ctl, Component.literal("Delete Selected"), b -> this.deleteSelectedTask()).setTone(OverlayActionButton.ButtonTone.DANGER));
-
-         // Right column: Bot picker, Task picker, Start, Stop active
-         int ry = bt + 18;
-         String botLbl = this.onlineBots.isEmpty() ? "Bot: (none online)" : "Bot: " + this.onlineBots.get(this.selectedBotIdx);
-         this.buttons.add(OverlayActionButton.create(rx, ry, rw, ctl, Component.literal(botLbl), b -> {
-            if (!this.onlineBots.isEmpty()) {
-               this.selectedBotIdx = (this.selectedBotIdx + 1) % this.onlineBots.size();
-               this.rebuildLayout();
-            }
-         }).setTone(OverlayActionButton.ButtonTone.SECONDARY));
-         ry += ctl + gap;
-
-         String taskLbl = this.tasks.isEmpty() ? "Task: (none)" : "Task: " + str(this.tasks.get(this.selectedTaskIdx), "id");
-         this.buttons.add(OverlayActionButton.create(rx, ry, rw, ctl, Component.literal(taskLbl), b -> {
-            if (!this.tasks.isEmpty()) {
-               this.selectedTaskIdx = (this.selectedTaskIdx + 1) % this.tasks.size();
-               this.loadTaskIntoForm(this.tasks.get(this.selectedTaskIdx));
-               this.rebuildLayout();
-            }
-         }).setTone(OverlayActionButton.ButtonTone.SECONDARY));
-         ry += ctl + gap;
-
-         int rHalf = (rw - gap) / 2;
-         this.buttons.add(OverlayActionButton.create(rx, ry, rHalf, ctl, Component.literal("Start Task"), b -> this.startSelectedTask()).setTone(OverlayActionButton.ButtonTone.SUCCESS));
-         this.buttons.add(OverlayActionButton.create(rx + rHalf + gap, ry, rw - rHalf - gap, ctl, Component.literal("Stop Bot Task"), b -> {
-            if (!this.onlineBots.isEmpty()) {
-               this.stopBotTask(this.onlineBots.get(this.selectedBotIdx));
-            }
-         }).setTone(OverlayActionButton.ButtonTone.DANGER));
-      } else if (this.activeTab == 2) {
          // Proximity controls bar
          int y = bt + 6;
          boolean snd = MultiProximityAlertHandler.isSoundEnabled();
@@ -846,25 +552,6 @@ public class MultiAutomationScreen extends MultiScaledScreen {
                }
             }
          } else if (this.activeTab == 1) {
-            int leftW = (iw - 6) * 52 / 100;
-            int rx = ix + leftW + 6;
-            int rw = iw - leftW - 6;
-            this.drawText(g, "Create / Edit Managed Task (SQLite)", ix, bt + 5, GuiColorPalette.flush, leftW);
-            this.drawText(g, "Run / Active Tasks (" + this.activeTasks.size() + ")", rx, bt + 5, GuiColorPalette.flush, rw);
-            int ay = bt + 18 + (ctl + 3) * 3 + 6;
-            if (this.activeTasks.isEmpty()) {
-               this.drawText(g, "No active tasks running.", rx, ay, -9208941, rw);
-            } else {
-               for (JsonObject a : this.activeTasks) {
-                  if (ay + 11 > bt + bh - 4) {
-                     break;
-                  }
-                  String s = str(a, "worker") + " -> " + str(a, "task_id") + " (rd " + numStr(a, "round") + ", " + numStr(a, "running_secs") + "s)";
-                  this.drawText(g, s, rx, ay, GuiColorPalette.open, rw);
-                  ay += 11;
-               }
-            }
-         } else if (this.activeTab == 2) {
             int y = bt + ctl + 12;
             this.drawText(g, this.proxThresholds, ix, y, -7429889, iw);
             y += 12;
@@ -986,7 +673,7 @@ public class MultiAutomationScreen extends MultiScaledScreen {
          this.onClose();
          return true;
       }
-      if ((key == 257 || key == 335) && this.activeTab == 3 && this.actSearchField != null && this.actSearchField.isFocused()) {
+      if ((key == 257 || key == 335) && this.activeTab == 2 && this.actSearchField != null && this.actSearchField.isFocused()) {
          this.refreshTabAsync(false);
          return true;
       }
@@ -1047,46 +734,6 @@ public class MultiAutomationScreen extends MultiScaledScreen {
       return out;
    }
 
-   private static JsonArray splitSemi(String raw) {
-      JsonArray arr = new JsonArray();
-      if (raw != null) {
-         for (String s : raw.split(";")) {
-            String t = s.trim();
-            if (!t.isEmpty()) {
-               arr.add(t);
-            }
-         }
-      }
-      return arr;
-   }
-
-   private static JsonArray splitCsv(String raw) {
-      JsonArray arr = new JsonArray();
-      if (raw != null) {
-         for (String s : raw.split("[,;\\s]+")) {
-            String t = s.trim();
-            if (!t.isEmpty()) {
-               arr.add(t);
-            }
-         }
-      }
-      return arr;
-   }
-
-   private static String joinArray(JsonObject o, String key, String sep) {
-      if (o == null || !o.has(key) || !o.get(key).isJsonArray()) {
-         return "";
-      }
-      StringBuilder sb = new StringBuilder();
-      for (JsonElement el : o.getAsJsonArray(key)) {
-         if (!sb.isEmpty()) {
-            sb.append(sep);
-         }
-         sb.append(el.getAsString());
-      }
-      return sb.toString();
-   }
-
    private static String str(JsonObject o, String key) {
       return o != null && o.has(key) && !o.get(key).isJsonNull() ? o.get(key).getAsString() : "";
    }
@@ -1102,21 +749,5 @@ public class MultiAutomationScreen extends MultiScaledScreen {
 
    private static boolean bool(JsonObject o, String key, boolean def) {
       return o != null && o.has(key) && !o.get(key).isJsonNull() ? o.get(key).getAsBoolean() : def;
-   }
-
-   private static double parseDouble(String s, double def) {
-      try {
-         return Double.parseDouble(s == null ? "" : s.trim());
-      } catch (NumberFormatException e) {
-         return def;
-      }
-   }
-
-   private static long parseLong(String s, long def) {
-      try {
-         return Long.parseLong(s == null ? "" : s.trim());
-      } catch (NumberFormatException e) {
-         return def;
-      }
    }
 }

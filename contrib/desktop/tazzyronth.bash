@@ -19,9 +19,12 @@ tzimport() { tz import-prism "$@"; }
 tzimport_modrinth() { tz import-modrinth "$@"; }
 tzexec() { tz exec "$@"; }
 tzdash() { xdg-open "$(tz dashboard)"; }
+tzprobe() { tz probe "$@"; }              # tzprobe list | tzprobe run <worker> [--dry-run] | tzprobe stop
+tzpin() { tz pin "$1"; }
+tzunpin() { tz unpin "$1"; }
 
 _tz_complete() {
-    local words="status top server restart shutdown refresh farms routes guard dashboard incidents log forget-egress pause resume takeover release exec sneak collect inspect approve accept-route critical backup run login add-account import-prism import-modrinth"
+    local words="status top server restart shutdown refresh farms routes guard dashboard incidents log forget-egress pause resume takeover release pin unpin probe exec complete sneak locate collect inspect approve accept-route set-route close critical backup run login add-account import-prism import-modrinth"
     if [ "$COMP_CWORD" -eq 1 ]; then
         COMPREPLY=($(compgen -W "$words" -- "${COMP_WORDS[1]}"))
     else

@@ -182,7 +182,7 @@ pub async fn probe_urls(proxy: Option<&ParsedProxy>, urls: &[String], require_ip
     };
 
     let primary_client = make_client(Duration::from_secs(6))?;
-    let v6_client = make_client(if require_ipv6 { Duration::from_secs(6) } else { Duration::from_millis(2200) })?;
+    let v6_client = make_client(if require_ipv6 { Duration::from_secs(6) } else { Duration::from_secs(4) })?;
 
     let mut addrs: Vec<IpAddr> = Vec::new();
     let mut last_err: Option<String> = None;

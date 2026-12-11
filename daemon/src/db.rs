@@ -59,7 +59,8 @@ pub enum Msg<'a> {
     Stopped,
     Takeover { seconds: f64, launched: &'a str },
     Release { forced: bool },
-    Task { task: &'a str, event: &'a str, detail: &'a str },
+    /// A manual game's pin turned off or on; `cut` live pinned games were cut first.
+    Pinned { player: &'a str, pinned: bool, cut: usize },
 }
 
 // Append only; user_version counts how many have run.
@@ -255,6 +256,10 @@ const MIGRATIONS: &[&str] = &["
     DROP TABLE vault_accounts;
     ALTER TABLE vault_accounts_new RENAME TO vault_accounts;
     CREATE INDEX vault_accounts_username ON vault_accounts(username);
+", "
+    DROP TABLE managed_tasks;
+", "
+    CREATE TABLE unpinned(player TEXT PRIMARY KEY COLLATE NOCASE, at INTEGER NOT NULL);
 "];
 
 pub struct Db(Mutex<Connection>);
@@ -329,21 +334,6 @@ pub struct MultiProfileRow {
     pub quick_actions_json: String,
     pub captcha_enabled: bool,
     pub created_at: i64,
-    pub updated_at: i64,
-}
-
-#[derive(Debug, Clone)]
-pub struct ManagedTaskRow {
-    pub id: String,
-    pub commands: Vec<String>,
-    pub order_mode: String,
-    pub round_secs: f64,
-    pub settle_secs: f64,
-    pub until_entities: Vec<String>,
-    pub until_chat: Vec<String>,
-    pub max_rounds: u64,
-    pub player_alerts: bool,
-    #[allow(dead_code)]
     pub updated_at: i64,
 }
 
@@ -737,6 +727,18 @@ impl Db {
         self.with(|c| c.execute("UPDATE routes SET pinned_egress = ?2 WHERE id = ?1", params![route, egress]));
     }
 
+    /// Whether `player`'s manual game is unpinned: it leaves from this machine's own network instead of its route.
+    pub fn is_unpinned(&self, player: &str) -> bool {
+        self.with(|c| c.query_row("SELECT 1 FROM unpinned WHERE player = ?1", [player], |_| Ok(())).optional()).is_some()
+    }
+
+    pub fn set_unpinned(&self, player: &str, unpinned: bool) {
+        self.with(|c| match unpinned {
+            true => c.execute("INSERT OR REPLACE INTO unpinned(player, at) VALUES(?1, ?2)", params![player, now_ms()]),
+            false => c.execute("DELETE FROM unpinned WHERE player = ?1", [player]),
+        });
+    }
+
     /// The account an egress address belongs to: the first that ever used it.
     #[cfg(test)]
     pub fn egress_owner(&self, egress: &str) -> Option<String> {
@@ -972,7 +974,7 @@ impl Db {
         self.with(|c| {
             c.prepare(
                 "SELECT at, worker_id, type, body FROM audit_events
-                 WHERE type IN ('Alert','ConnectionChanged','ActionResult','Error','Takeover','Release','RouteChecked','Command','GameCommand','MoneyReceipt','Started','GuardEvent')
+                 WHERE type IN ('Alert','ConnectionChanged','ActionResult','Error','Takeover','Release','RouteChecked','Command','GameCommand','MoneyReceipt','Started','GuardEvent','Pinned')
                  ORDER BY id DESC LIMIT ?1",
             )?
             .query_map([limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
@@ -1564,93 +1566,6 @@ impl Db {
             Ok(n > 0)
         })
     }
-
-    pub fn list_managed_tasks(&self) -> Vec<ManagedTaskRow> {
-        self.with(|c| {
-            c.prepare(
-                "SELECT id, commands_json, order_mode, round_secs, settle_secs, \
-                        until_entities_json, until_chat_json, max_rounds, player_alerts, updated_at \
-                 FROM managed_tasks ORDER BY id ASC",
-            )?
-            .query_map([], map_managed_task)?
-            .collect()
-        })
-    }
-
-    pub fn get_managed_task(&self, id: &str) -> Option<ManagedTaskRow> {
-        self.with(|c| {
-            c.query_row(
-                "SELECT id, commands_json, order_mode, round_secs, settle_secs, \
-                        until_entities_json, until_chat_json, max_rounds, player_alerts, updated_at \
-                 FROM managed_tasks WHERE id = ?1",
-                [id],
-                map_managed_task,
-            )
-            .optional()
-        })
-    }
-
-    pub fn upsert_managed_task(&self, t: &ManagedTaskRow) {
-        let now = now_ms();
-        let cmds = serde_json::to_string(&t.commands).unwrap_or_else(|_| "[]".into());
-        let ents = serde_json::to_string(&t.until_entities).unwrap_or_else(|_| "[]".into());
-        let chats = serde_json::to_string(&t.until_chat).unwrap_or_else(|_| "[]".into());
-        self.with(|c| {
-            let tx = write_tx(c)?;
-            tx.execute(
-                "INSERT INTO managed_tasks(\
-                    id, commands_json, order_mode, round_secs, settle_secs, \
-                    until_entities_json, until_chat_json, max_rounds, player_alerts, updated_at\
-                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) \
-                 ON CONFLICT(id) DO UPDATE SET \
-                    commands_json=excluded.commands_json, order_mode=excluded.order_mode, \
-                    round_secs=excluded.round_secs, settle_secs=excluded.settle_secs, \
-                    until_entities_json=excluded.until_entities_json, until_chat_json=excluded.until_chat_json, \
-                    max_rounds=excluded.max_rounds, player_alerts=excluded.player_alerts, \
-                    updated_at=excluded.updated_at",
-                params![
-                    t.id,
-                    cmds,
-                    t.order_mode,
-                    t.round_secs,
-                    t.settle_secs,
-                    ents,
-                    chats,
-                    t.max_rounds as i64,
-                    i32::from(t.player_alerts),
-                    now
-                ],
-            )?;
-            tx.commit()
-        });
-    }
-
-    pub fn delete_managed_task(&self, id: &str) -> bool {
-        self.with(|c| {
-            let tx = write_tx(c)?;
-            let n = tx.execute("DELETE FROM managed_tasks WHERE id = ?1", [id])?;
-            tx.commit()?;
-            Ok(n > 0)
-        })
-    }
-}
-
-fn map_managed_task(r: &rusqlite::Row<'_>) -> rusqlite::Result<ManagedTaskRow> {
-    let cmds: String = r.get(1)?;
-    let ents: String = r.get(5)?;
-    let chats: String = r.get(6)?;
-    Ok(ManagedTaskRow {
-        id: r.get(0)?,
-        commands: serde_json::from_str(&cmds).unwrap_or_default(),
-        order_mode: r.get(2)?,
-        round_secs: r.get(3)?,
-        settle_secs: r.get(4)?,
-        until_entities: serde_json::from_str(&ents).unwrap_or_default(),
-        until_chat: serde_json::from_str(&chats).unwrap_or_default(),
-        max_rounds: r.get::<_, i64>(7)?.max(0) as u64,
-        player_alerts: r.get::<_, i32>(8)? != 0,
-        updated_at: r.get(9)?,
-    })
 }
 
 fn map_multi_profile(r: &rusqlite::Row<'_>) -> rusqlite::Result<MultiProfileRow> {

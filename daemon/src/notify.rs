@@ -16,7 +16,7 @@ use crate::config::Notify;
 
 #[derive(Debug, Clone)]
 pub struct Alert {
-    /// WARNING, CRITICAL, HEALTH, RECOVERED, FOUND (a task found what it looked for) or DONE
+    /// WARNING, CRITICAL, HEALTH or RECOVERED
     pub level: &'static str,
     pub title: String,
     pub fields: Vec<(&'static str, String)>,
@@ -89,8 +89,7 @@ fn body(a: &Alert, mention: &str, nth: u32) -> serde_json::Value {
     let count = if a.repeat > 1 { format!(" · {nth}/{}", a.repeat) } else { String::new() };
     let title = fit(&format!("{}: {}", a.level, a.title), 256 - count.chars().count()) + &count;
     let mut body = json!({"embeds": [{"title": title, "color": color, "fields": fields}]});
-    // A find is what the operator waits for, so it pings too (without the local alarm).
-    if matches!(a.level, "CRITICAL" | "FOUND") && !mention.is_empty() {
+    if a.level == "CRITICAL" && !mention.is_empty() {
         body["content"] = json!(fit(mention, 2000));
     }
     body
@@ -154,9 +153,7 @@ mod tests {
         assert_eq!(b["embeds"][0]["fields"][1]["value"], "-");
         assert!(b.get("content").is_none());
         // a short one is left alone, and a critical one carries the mention
-        let f = body(&Alert { level: "FOUND", title: "allay near alt-01".into(), fields: vec![], repeat: 1 }, "<@1>", 1);
-        assert_eq!(f["content"], "<@1>");
-        let d = body(&Alert { level: "DONE", title: "task ended".into(), fields: vec![], repeat: 1 }, "<@1>", 1);
+        let d = body(&Alert { level: "HEALTH", title: "route failed".into(), fields: vec![], repeat: 1 }, "<@1>", 1);
         assert!(d.get("content").is_none());
         let c = body(&Alert { level: "CRITICAL", title: "Steve near alt-01".into(), fields: vec![], repeat: 1 }, "<@1>", 1);
         assert_eq!(c["embeds"][0]["title"], "CRITICAL: Steve near alt-01");

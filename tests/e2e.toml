@@ -77,24 +77,3 @@ click = { item = "gold_ingot", name = "ꜱᴇʟʟ" }
 [[adapter.smart_spawner_gui_v1.action.sell_all]]
 title = "ᴄᴏɴꜰɪʀᴍ"
 click = { item = "lime_stained_glass_pane", name = "ᴄᴏɴꜰɪʀᴍ" }
-
-# Stand-ins for the allay hunt: the test worker is an operator, so /tp moves it the way /rtp would.
-[[task]]
-id = "hunt"
-commands = ["tp @s ~40 ~ ~", "tp @s ~-40 ~ ~"]
-round_secs = 4
-settle_secs = 1
-until_entities = ["allay"]
-
-[[task]]
-id = "chat"
-commands = ["list"]
-round_secs = 2
-until_chat = ["PLAYERS ONLINE"]
-
-[[task]]
-id = "shuffle"
-commands = ["tp @s ~ ~ ~1", "tp @s ~ ~ ~-1", "tp @s ~1 ~ ~"]
-order = "random"
-round_secs = 1
-max_rounds = 6

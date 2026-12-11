@@ -11,7 +11,7 @@ import os, re, shutil, subprocess, sys, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN, SRV, TESTS = f"{ROOT}/tests/bench-run", f"{ROOT}/testserver", f"{ROOT}/tests"
 BIN = os.environ.get("TAZZY_BIN", f"{ROOT}/daemon/target/release/tazzyronth")
-PROBE = f"{ROOT}/target/debug/probe"
+PROBE = f"{ROOT}/daemon/target/debug/probe"
 sys.path.insert(0, TESTS)
 import e2e
 

@@ -8,11 +8,12 @@ Needs `cargo build` first. Resets testserver/world. Makes no sound: the alarm
 command is a stand-in that appends to tests/run/alarm.log.
 """
 import json, os, re, shutil, signal, sqlite3, subprocess, sys, time
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN, SRV, TESTS = f"{ROOT}/tests/run", f"{ROOT}/testserver", f"{ROOT}/tests"
 BIN = os.environ.get("TAZZY_BIN", f"{ROOT}/daemon/target/debug/tazzyronth")
-PROBE = f"{ROOT}/target/debug/probe"
+PROBE = f"{ROOT}/daemon/target/debug/probe"
 sys.path.insert(0, TESTS)
 import rcon
 
@@ -105,7 +106,7 @@ def server_log():
 
 
 def server_pid():
-    for pid in subprocess.run(["pgrep", "-f", "folia-26.2-7.jar"], capture_output=True, text=True).stdout.split():
+    for pid in subprocess.run(["pgrep", "-f", "folia-26.3-28.jar"], capture_output=True, text=True).stdout.split():
         try:
             if os.readlink(f"/proc/{pid}/cwd") == SRV:
                 return int(pid)
@@ -240,11 +241,11 @@ def setup():
         open(cfg, "w").write(flat)
         rc("ss reload")
     rc("op ovr00", "op ovr01", "op intr00", "op friend00")
-    # everyone logs out where the tests expect to find them
+    # everyone logs out where the tests expect to find them; ovr00 (alt-01) places the spawner beside itself
     actor("ovr01", "/tp @s 301.5 -60 4.5\nsleep 2")
     actor("intr00", f"{at(500)}\nsleep 2")
     actor("friend00", f"{at(500)}\nsleep 2")
-    out = subprocess.run([PROBE, "1"], capture_output=True, text=True, env={**os.environ, "HOLD": "2", "TP": "1.5 -60 4.5", "SETUP": "1", "SPAWNER": "3,-60,4"}).stdout
+    out = subprocess.run([PROBE, "1"], capture_output=True, text=True, env={**os.environ, "NAME": "ovr00", "HOLD": "2", "TP": "1.5 -60 4.5", "SETUP": "1", "SPAWNER": "3,-60,4"}).stdout
     assert "title:" in out, f"could not place the test spawner:\n{out}"
     start_daemon()
     wait(lambda: connected("alt-01") and connected("alt-02"), 20, "both workers online")
@@ -722,7 +723,31 @@ def t_ipv6():
               '[[route]]\nid = "both"\ncheck_cmd = ["echo", "198.51.100.7 2001:db8:1::7"]\n'
               '[[route]]\nid = "v4only"\ncheck_cmd = ["echo", "198.51.100.8"]\n'
               '[[route]]\nid = "mapped"\ncheck_cmd = ["echo", "::ffff:198.51.100.9"]\n'
-              '[[route]]\nid = "spare"\n')
+              '[[route]]\nid = "spare"\n'
+              # The built-in check, against a stand-in IP echo that answers IPv4 only (v4) or IPv6 only (v6).
+              '[[route]]\nid = "native-both"\ncheck_urls = ["http://127.0.0.1:25593/v4", "http://127.0.0.1:25593/v6"]\n'
+              '[[route]]\nid = "native-v4"\ncheck_urls = ["http://127.0.0.1:25593/v4"]\n'
+              '[[route]]\nid = "native-fallback"\ncheck_urls = ["http://127.0.0.1:25593/v4"]\nexpect = "198.51.100.10 2001:db8:1::10"\nexpect_fallback = "198.51.100.10"\n')
+    echo = f"{RUN}/ip-echo"
+    os.makedirs(echo, exist_ok=True)
+    open(f"{echo}/v4", "w").write("198.51.100.10\n")
+    open(f"{echo}/v6", "w").write("2001:db8:1::10\n")
+    server = subprocess.Popen([sys.executable, "-m", "http.server", "--bind", "127.0.0.1", "--directory", echo, "25593"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def echo_up():
+        try:
+            return urllib.request.urlopen("http://127.0.0.1:25593/v4", timeout=1).read().strip() == b"198.51.100.10"
+        except OSError:
+            return False
+    try:
+        wait(echo_up, 10, "the stand-in IP echo")
+        t_ipv6_with(config)
+    finally:
+        server.terminate()
+        server.wait(5)
+
+
+def t_ipv6_with(config):
     with Side("v6", config) as d:
         wait(lambda: d.ask("routes") and "unchecked" not in d.ask("routes"), 20, "the side daemon's routes to be checked")
         r, open_now = d.ask("routes"), d.ask("incidents")
@@ -731,6 +756,40 @@ def t_ipv6():
               refused("v4only") and refused("mapped"), r)
         check("ipv6: a route reporting both families passes", re.search(r"both\s+ok", r), r)
         check("ipv6: a spare route with nothing to check is not reported as failed", re.search(r"spare\s+ok", r) and "health:route:spare" not in open_now, r + open_now)
+        check("ipv6: the built-in check passes a route reporting both families", re.search(r"native-both\s+ok", r), r)
+        check("ipv6: the built-in check refuses a route reporting only IPv4", re.search(r"native-v4\s+FAILED.*IPv6", r), r)
+        check("ipv6: the built-in check accepts IPv4 only when that IPv4 is the route's pinned fallback", re.search(r"native-fallback\s+ok", r), r)
+
+
+def t_setroute():
+    """Changing a worker's route is refused, with the config untouched, when the target is another
+    player's game route or has never shown its exit; incidents close; a probe pauses its worker and
+    resumes it."""
+    config = ('server = "127.0.0.1:1"\nroute_interval_secs = 1\n'
+              '[[route]]\nid = "a"\ncheck_cmd = ["echo", "198.51.100.30"]\nexpect = "198.51.100.30"\n'
+              '[[route]]\nid = "c"\ncheck_cmd = ["echo", "198.51.100.32"]\nexpect = "198.51.100.32"\n'
+              '[[route]]\nid = "d"\ncheck_cmd = ["false"]\n'
+              '[[worker]]\nid = "w"\naccount = "offline:setroute"\nroute = "a"\n'
+              '[[client]]\nplayer = "Other"\nroute = "c"\n')
+    with Side("setroute", config, **{"relays.txt": "socks5://127.0.0.2:25596 nothing listens here\n"}) as d:
+        wait(lambda: "health:route:d" in d.ask("incidents"), 15, "the failing route's incident")
+        before = open(f"{d.dir}/config.toml").read()
+        to_client, to_unseen = d.ask("set-route", "w", "c"), d.ask("set-route", "w", "d")
+        same, unknown = d.ask("set-route", "w", "a"), d.ask("set-route", "w", "nowhere")
+        check("set-route: another player's game route and a route with no exit seen are refused",
+              "Other's own game" in to_client and "has not shown its exit" in to_unseen, to_client + to_unseen)
+        check("set-route: the same route and an unknown one are refused", "already on a" in same and "is not a route" in unknown, same + unknown)
+        check("set-route: after refusals the config is byte for byte the same and still private",
+              open(f"{d.dir}/config.toml").read() == before and os.stat(f"{d.dir}/config.toml").st_mode & 0o077 == 0)
+        closed, bogus = d.ask("close", "health:route:d"), d.ask("close", "health:none")
+        time.sleep(3)
+        check("close: an incident closes without coming back while the route stays failed, and an unknown key is refused",
+              "closed" in closed and "health:route:d" not in d.ask("incidents") and "no open incident" in bogus and re.search(r"d\s+FAILED", d.ask("routes")),
+              closed + bogus)
+        d.ask("probe", "run", "w", "-r", "127.0.0.2-25596")
+        log, status = d.ask("probe", "status"), d.ask("status")
+        check("probe: an active worker is paused for the probe and resumed after it",
+              "w paused for the probe" in log and "w resumed" in log and re.search(r"^w\s+active", status, re.M), log + status)
 
 
 def t_lookup():
@@ -1162,64 +1221,9 @@ def t_client():
     wait(lambda: connected("alt-01"), 15, "the worker back")
 
 
-def t_task():
-    """A task as in the allay hunt: rounds of commands until an entity is in sight, then a FOUND post."""
-    check("task: a worker that looks after farms cannot be given one", "looks after farms" in ov("task", "alt-01", "hunt", ok=False))
-    check("task: an unknown task is refused", "unknown task" in ov("task", "alt-02", "nope", ok=False))
-    pos = lambda: tuple(float(v) for v in re.search(r"pos: \(([-\d.]+), ([-\d.]+), ([-\d.]+)\)", ov("locate", "alt-02")).groups())
-    home = pos()
-    ov("exec", "alt-02", "/kill @e[type=minecraft:allay]")
-    tps = lambda: re.findall(r"ovr01 issued server command: (/tp @s ~-?40 ~ ~)", server_log())
-    n0, t0 = len(hooks()), len(tps())
-    out = ov("task", "alt-02", "hunt")
-    check("task: it starts, players still tracked, their alerts held", "task hunt started" in out and "players are still tracked" in out, out)
-    wait(lambda: len(tps()) >= t0 + 3, 40, "three rounds of the hunt")
-    s = ov("status")
-    check("task: status shows the task, its round and its command", re.search(r"alt-02 .*TASK hunt round \d+ /tp @s ~-?40 ~ ~ \(.*player alerts held\)", s), s)
-    w2 = next(w for w in state()["workers"] if w["id"] == "alt-02")
-    check("task: the dashboard shows the run, the last command and still watches for players",
-          w2["task"]["id"] == "hunt" and w2["task"]["round"] >= 3 and w2["task"]["command"].startswith("tp @s") and w2["last_command"]["text"].startswith("/tp @s")
-          and w2["sight"] == "watching" and any(x["id"] == "hunt" and x["until"] == ["allay"] for x in state()["tasks"]), w2)
-    sent = tps()[t0:]
-    check("task: the rounds take the commands in turn", sent[:3] == ["/tp @s ~40 ~ ~", "/tp @s ~-40 ~ ~", "/tp @s ~40 ~ ~"], sent)
-    check("task: nothing is posted while nothing is found", not new_hooks(n0, level="FOUND"))
-    ov("exec", "alt-02", "/summon minecraft:allay ~ ~1 ~")
-    found = wait(lambda: new_hooks(n0, level="FOUND"), 20, "the find to be posted")[0]
-    where, tf = pos(), len(tps())
-    me = " ".join(str(int(v // 1)) for v in where)
-    check("task: the allay is posted with the mention", "allay found by alt-02 at " in found["title"] and found["content"] == "<@operator>" and "1 allay" == found["fields"].get("seen") and found["fields"].get("direction") == "above", found)
-    check("task: the post carries the allay's and the worker's coordinates, world and server",
-          found["fields"].get("worker at") == me and len(found["fields"].get("at", "").split()) == 3 and found["fields"].get("world") and "127.0.0.1:25599" in found["fields"].get("server", ""), found)
-    time.sleep(3)
-    check("task: it stops where it found it", len(tps()) == tf and "runs no task" in ov("task", "alt-02", "stop", ok=False) and pos() == where)
-    kinds = [r[0] for r in sql("select body from audit_events where type='Task' order by id")]
-    check("task: the log has its start and its find", any('"started"' in k for k in kinds) and any('"found"' in k and "allay" in k for k in kinds), kinds)
-    # the operator ends a run; nothing is posted for that
-    ov("exec", "alt-02", "/kill @e[type=minecraft:allay]")
-    time.sleep(1)
-    n1 = len(hooks())
-    ov("task", "alt-02", "hunt")
-    time.sleep(2)
-    out = ov("task", "alt-02", "stop")
-    t1 = len(tps())
-    time.sleep(5)
-    check("task: the operator stops it, and no round follows", "task hunt stopped" in out and len(tps()) == t1 and not new_hooks(n1, level="FOUND"), out)
-    # a chat line can end a task too
-    n2 = len(hooks())
-    ov("task", "alt-02", "chat")
-    found = wait(lambda: new_hooks(n2, level="FOUND"), 20, "the chat find")[0]
-    check("task: a chat line matching until_chat ends it", "players online" in found["fields"].get("line", "").lower(), found)
-    # random order: every command once per pass, never one twice running; max_rounds ends it with DONE
-    shuf = lambda: re.findall(r"ovr01 issued server command: /(tp @s ~1? ~ ~(?:-?1)?)\n", server_log())
-    s0, n3 = len(shuf()), len(hooks())
-    ov("task", "alt-02", "shuffle")
-    done = wait(lambda: new_hooks(n3, level="DONE"), 30, "the shuffle task to end")[0]
-    sent = shuf()[s0:]
-    check("task: random order goes through every command each pass and never repeats one",
-          len(sent) == 6 and sorted(sent[:3]) == sorted(sent[3:]) == sorted(["tp @s ~ ~ ~1", "tp @s ~ ~ ~-1", "tp @s ~1 ~ ~"]) and all(a != b for a, b in zip(sent, sent[1:])) and "6 rounds" in done["fields"].get("search", ""), (sent, done))
+def t_complete():
     out = ov("complete", "alt-01", "gamemode ")
     check("complete: the server's tab completion comes back, nothing is run", "survival" in out and "creative" in out and "issued server command: /gamemode" not in server_log(), out)
-    ov("exec", "alt-02", f"/tp @s {home[0]} {home[1]} {home[2]}")
 
 
 def t_soak():
@@ -1269,7 +1273,7 @@ def t_sneak():
     """Toggle-sneak: single shift=true packet on join/toggle, uncrouches before spawner
     interaction, re-crouches after, and survives kick/reconnect."""
     def srv_sneaking(player):
-        pred = '{"condition":"minecraft:entity_properties","entity":"this","predicate":{"flags":{"is_sneaking":true}}}'
+        pred = '{"type":"minecraft:entity_properties","entity":"this","predicate":{"flags":{"is_sneaking":true}}}'
         return "Test passed" in rc(f"execute as {player} if predicate {pred}")[0]
 
     def trace_lines(loc):
@@ -1363,8 +1367,8 @@ def t_sneak():
 
 
 SCENARIOS = [("join", t_join), ("discovery", t_discovery), ("collect", t_collect), ("sneak", t_sneak), ("menu", t_menu_change), ("interrupted", t_interrupted), ("restart", t_restart),
-             ("proximity", t_proximity), ("stale", t_stale), ("discord", t_discord), ("takeover", t_takeover), ("route", t_route), ("ipv6", t_ipv6), ("lookup", t_lookup), ("proxy", t_proxy), ("dashboard", t_dashboard), ("guard", t_guard), ("accounts", t_accounts), ("server", t_server), ("tokens", t_tokens),
-             ("resources", t_resources), ("control", t_control), ("client", t_client), ("task", t_task), ("soak", t_soak)]
+             ("proximity", t_proximity), ("stale", t_stale), ("discord", t_discord), ("takeover", t_takeover), ("route", t_route), ("ipv6", t_ipv6), ("setroute", t_setroute), ("lookup", t_lookup), ("proxy", t_proxy), ("dashboard", t_dashboard), ("guard", t_guard), ("accounts", t_accounts), ("server", t_server), ("tokens", t_tokens),
+             ("resources", t_resources), ("control", t_control), ("client", t_client), ("complete", t_complete), ("soak", t_soak)]
 
 if __name__ == "__main__":
     only = sys.argv[1:]

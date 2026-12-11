@@ -30,3 +30,7 @@ __pycache__/
 .idea/
 .vscode/
 *.iml
+
+# Local e2e test server and run state
+testserver/
+tests/run/
